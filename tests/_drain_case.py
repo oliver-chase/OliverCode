@@ -29,6 +29,16 @@ def reads(*pages):
     """A runner that answers a paged comment read with `pages`, as `gh api --paginate --slurp` prints them."""
     return lambda args: subprocess.CompletedProcess(args, 0, json.dumps(list(pages)), "")
 
+def quiet_machine(case):
+    """Fake the drain's machine reads for the span of `case` and return the notify mock: pressure 1, read through _sysctl_text
+    under memory_pressure, so a later _sysctl_text patch (FakeMachine's level) still wins; no restart due, since memory_report
+    runs `top` on every pass; and no sign-in seal."""
+    notify = case.enterContext(mock.patch.object(drain_io, "notify"))
+    case.enterContext(mock.patch("lib.health_machine._sysctl_text", return_value="kern.memorystatus_vm_pressure_level: 1\n"))
+    case.enterContext(mock.patch("lib.health_machine.memory_report", return_value=([], [])))
+    unseal_git(case)
+    return notify
+
 class FakeIo:
     def branch(self):
         return "staging"  # an OliverCode checkout lands on staging, never main
@@ -79,7 +89,6 @@ class FakeIo:
     def claim(self, n, size=""): self.claimed_at[n] = 1.0
     def beat(self, building): self.beats = getattr(self, "beats", []) + [list(building)]
     def worktree(self, n): return Path(f"/wt/{n}")
-    def read_waves(self, wt): return [], []
     repo = Path("/repo")
     def pending(self, n): return False
     no_validation = False
@@ -170,10 +179,8 @@ state = cmd_drain.new_state
 class Patched(unittest.TestCase):
     def setUp(self):
         self.removed = self.enterContext(mock.patch.object(drain_io.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
-        self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
+        self.notify = quiet_machine(self)
         self.enterContext(mock.patch.object(story_state.owner_queue, "open_items", return_value=[]))  # a closed story reads the owner list: not the real one, and no read to slow the builder threads
-        self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #2579: a real reading under pressure runs `top` on every drain pass
-        unseal_git(self)
 
     def with_real_blockers(self, io, linked=()):
         """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
@@ -191,11 +198,8 @@ class DrainStubs(unittest.TestCase):
         os.environ.pop(cmd_drain.END_ENV, None)
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
-        self.notify = mock.patch.object(drain_io, "notify").start()
-        mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)).start()  # #2579: as in Patched
-        mock.patch("lib.health_machine.memory_report", return_value=([], [])).start()  # #3247: a machine due for a restart must not hold the drain
+        self.notify = quiet_machine(self)
         self.addCleanup(mock.patch.stopall)
-        unseal_git(self)
 
     def rows(self):
         return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
@@ -209,13 +213,13 @@ class FakeMachine(unittest.TestCase):
         self.config = home / "local.json"
         self.config.write_text("{}")
         self.cores, self.gb, self.load, self.level, self.clock = 8, 8, 8.0, 1, 1000.0
+        quiet_machine(self)  # its pressure is this class's level below, which is entered later and so wins
         sysconf = os.sysconf
         for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_LOCAL_CONFIG": str(self.config)}),
                         mock.patch.object(os, "cpu_count", lambda: self.cores),
                         mock.patch.object(os, "sysconf", lambda name: {"SC_PAGE_SIZE": 2**30, "SC_PHYS_PAGES": self.gb}.get(name) or sysconf(name)),
                         mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
                         mock.patch("lib.health_machine._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
-                        mock.patch("lib.health_machine.memory_report", return_value=([], [])),  # #2579: no real top or ps at a high level
                         mock.patch.object(cmd_drain.agent_loop, "processes", lambda: []),  # no real ps run
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
             self.enterContext(patcher)

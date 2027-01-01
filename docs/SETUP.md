@@ -1,6 +1,6 @@
 # Setup
 
-Agents do the work with human approval. Point existing rules at a shared home. For the overview, read the README section "How work runs" first.
+Agents do the work with human approval. Point existing rules at a shared home. For the overview, read the README section "How it works" first.
 
 You do not need to read this. Open the repo in Claude Code and say "Set this up for me". The `olivercode-adoption` skill drives every step below.
 
@@ -94,7 +94,8 @@ git -C <repo> push -u origin HEAD
 ### 4.7 Probe
 
 ```bash
-cd <repo> && bash ~/Developer/Repos/OliverCode/scripts/qa/probe-secret-gate.sh
+OC="$(dirname "$(readlink ~/.claude/CLAUDE.md)")"   # the OliverCode checkout that Step 2 linked
+cd <repo> && bash "$OC/scripts/qa/probe-secret-gate.sh"
 ```
 
 The probe writes a fake secret, commits, and expects a block. If it succeeds, hooks are not installed.

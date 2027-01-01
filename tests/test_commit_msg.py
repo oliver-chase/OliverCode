@@ -21,7 +21,7 @@ GOOD_CO = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 
 def setUpModule():
-    """One scratch repo with the hook installed and a first commit holding a.txt and a test; each test copies it."""
+    """One scratch repo with the hook installed and a first commit holding a.txt; each test copies it."""
     CommitMsgCase._template = template = Path(tempfile.mkdtemp(prefix="olivercode-commitmsg-template-"))
     unittest.addModuleCleanup(shutil.rmtree, template, ignore_errors=True)
     scratch_repo(template)
@@ -29,15 +29,12 @@ def setUpModule():
     shutil.copy2(HOOK, template / ".githooks" / "commit-msg")
     git(template, "config", "core.hooksPath", ".githooks")
     (template / "a.txt").write_text("a\n")
-    (template / "old.py").write_text("x = 1\ny = 2\nz = 3\n")
-    (template / "tests").mkdir()
-    (template / "tests" / "test_old.py").write_text("x = 1\n")
-    git(template, "add", "a.txt", "old.py", "tests")
+    git(template, "add", "a.txt")
     git(template, "commit", "-q", "-m", FIRST)
 
 
 # (message, staged files, exit code, words the output holds; a word that starts with "!" must be absent).
-# A file staged as None is deleted. "{sha}" is the first commit. MERGE as a file puts the repo mid-merge.
+# "{sha}" is the first commit. MERGE as a file puts the repo mid-merge.
 MERGE = "MERGE_HEAD"
 TABLE = [
     # A repo-name finding is listed with the others, and a stub guard that always finds one stands in for the registry.
@@ -90,8 +87,6 @@ class CommitMsgCase(unittest.TestCase):
         for rel, text in files.items():
             if rel == MERGE:
                 (self.repo / ".git" / MERGE).write_text(git(self.repo, "rev-parse", "HEAD").stdout)
-            elif text is None:
-                git(self.repo, "rm", "-q", rel)
             else:
                 (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 (self.repo / rel).write_text(text)
@@ -219,7 +214,7 @@ class TestStoryExists(CommitMsgCase):
         (self.repo / "fakebin" / "gh").write_text(FAKE_GH)
         (self.repo / "fakebin" / "gh").chmod(0o755)
         self.log = self.repo / "gh.log"
-        (self.repo / "fakebin" / "olivercode").symlink_to(Path(__file__).resolve().parent.parent / "scripts" / "olivercode")
+        (self.repo / "fakebin" / "olivercode").symlink_to(CLI)
         self.env = {"PATH": f"{self.repo / 'fakebin'}:{os.environ['PATH']}", "FAKE_GH_LOG": str(self.log),
                     "OLIVERCODE_HOME": str(self.repo / "oc-home"),
                     "FAKE_GH_OK": "acme/app/issues/12 acme/other/issues/7"}
@@ -251,6 +246,12 @@ class TestStoryExists(CommitMsgCase):
         code, out = self.verdict("Add a feature (#98)", FAKE_GH_DOWN="1", **self.env)
         self.assertEqual(0, code)
         self.assertIn("WARNING", out)
+        # with no launcher on the machine the check still runs and does not blame the network
+        (self.repo / "fakebin" / "olivercode").unlink()
+        for message, code in (("Add a feature (#99)", 1), ("Add a feature (#12)", 0)):
+            got, out = self.verdict(message, **{**self.env, "HOME": str(self.repo / "nohome")})
+            self.assertEqual(code, got, out)
+            self.assertNotIn("could not be reached", out)
 
     def test_a_config_the_hook_cannot_check_against_passes_and_says_why(self):
         git(self.repo, "remote", "add", "origin", "git@github.com:second-person/MyCode.git")

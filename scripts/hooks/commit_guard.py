@@ -170,6 +170,8 @@ def _overrides_hooks_path(keys: list[str], env: list[str]) -> bool:
 
 
 VALUE_FLAGS = set("mFCct")  # commit's short flags that take a value; letters after one are that value
+LONG_VALUE_FLAGS = ("--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash",
+                    "--author", "--date", "--template", "--cleanup")  # long flags that take the next word as a value
 ATTACHED_VALUE_FLAGS = set("uS")  # optional value, only ever attached: `-uno`, `-S<keyid>`
 
 
@@ -181,6 +183,9 @@ def _skips_hooks(args: list[str]) -> bool:
             continue
         if a.startswith("--no-v") and "--no-verify".startswith(a):
             return True  # git accepts any unambiguous prefix of a long option
+        if a.startswith("--") and "=" not in a and len(a) > 2 and len([f for f in LONG_VALUE_FLAGS if f.startswith(a)]) == 1:
+            skip_next = True  # `--message "- x"`: the value is not a flag
+            continue
         if a.startswith("-") and not a.startswith("--") and len(a) > 1:
             for k, ch in enumerate(a[1:]):
                 if ch == "n":

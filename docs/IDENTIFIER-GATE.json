@@ -2,11 +2,9 @@
   "_comment": "The owner-identifier gate's lists for this repo: config files to read, and local-data files allowed to hold an identifier, each with a reason.",
   "configGlobs": [],
   "localData": [
-    "LICENSE",
-    "docs/AUDIT-ACCEPTED.md"
+    "LICENSE"
   ],
   "localDataReasons": {
-    "LICENSE": "The MIT license text must name its copyright holder.",
-    "docs/AUDIT-ACCEPTED.md": "It lists the audit rows the owner accepted, and done_check skips each one."
+    "LICENSE": "The MIT license text must name its copyright holder."
   }
 }

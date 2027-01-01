@@ -119,11 +119,14 @@ matches_glob() {
 # resolve_launcher prints the launcher: OLIVERCODE_LAUNCHER, else the first executable of `olivercode` on PATH, the path a passing validation recorded
 # and the scripts/olivercode of the checkout ~/.claude/CLAUDE.md links to, which is where `olivercode land` runs from. A recorded path
 # whose worktree is gone is skipped, so a plain push from a fleet-repo worktree resolves with no setup.
+resolve_oc_root() { [ -n "${OLIVERCODE_ROOT:-}" ] && { printf '%s' "$OLIVERCODE_ROOT"; return; }; local l; l="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"; [ -n "$l" ] && dirname "$l"; return 0; }
+# gh_limited ARGS runs `gh ARGS` through the launcher's rate limit, and straight through gh when no launcher is installed.
+gh_limited() { if [ -n "$LAUNCHER" ]; then "$LAUNCHER" gh-limit run -- gh "$@"; else gh "$@"; fi; }
 resolve_launcher() {
   local c oc
   [ -n "${OLIVERCODE_LAUNCHER:-}" ] && { printf '%s' "$OLIVERCODE_LAUNCHER"; return; }
-  oc="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"
-  [ -n "$oc" ] && oc="$(dirname "$oc")/scripts/olivercode"
+  oc="$(resolve_oc_root)"
+  [ -n "$oc" ] && oc="$oc/scripts/olivercode"
   for c in "$(command -v olivercode 2>/dev/null || true)" "$(cat "${OLIVERCODE_HOME:-$HOME/.olivercode}/launcher" 2>/dev/null || true)" "$oc"; do
     if [ -n "$c" ] && [ -x "$c" ]; then printf '%s' "$c"; return; fi
   done

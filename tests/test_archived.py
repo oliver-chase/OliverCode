@@ -6,46 +6,31 @@ real one, and the helper tests inject a runner instead.
 
 import json
 import os
-import stat
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, run_hook, scratch_repo, temp_dir
+from _support import FAKE_GH, REPO_ROOT, fake_gh_path, git, load_script, quiet, run_guard, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher_archived")
 archived_guard = load_script("scripts/hooks/archived_guard.py", "archived_guard_under_test")
 pretool = load_script("scripts/hooks/pretool_guard.py", "pretool_guard_archived_test")
-from lib import cmd_fleet, placement, repo_state  # noqa: E402
+from lib import cmd_fleet, repo_state  # noqa: E402
 
 AUDIT = str(REPO_ROOT / "skills" / "audit" / "scripts")
 sys.path.insert(0, AUDIT)
 import fleet_check  # noqa: E402
-
-FAKE_GH = """#!/bin/sh
-case "$FAKE_GH_MODE" in
-  offline) echo "error connecting to api.github.com" >&2; exit 1;;
-  gone) echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1;;
-esac
-case " $FAKE_GH_ARCHIVED " in *" $3 "*) echo '{"isArchived": true}';; *) echo '{"isArchived": false}';; esac
-"""
-
 
 class FakeGh(unittest.TestCase):
     """A scratch fleet folder with one archived and one live checkout, and a fake gh that knows which is which."""
 
     def setUp(self):
         self.tmp = temp_dir(self, "olivercode-archived-", resolve=True)
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text(FAKE_GH)
-        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         self.fleet = self.tmp / "fleet"
         self.fleet.mkdir()
         env = mock.patch.dict(os.environ, {
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "OLIVERCODE_ARCHIVED": "on",
+            "PATH": fake_gh_path(self, FAKE_GH), "OLIVERCODE_ARCHIVED": "on",
             "OLIVERCODE_HOME": str(self.tmp / "home"),
             "FAKE_GH_ARCHIVED": "acme/old-app", "FAKE_GH_MODE": ""})
         env.start()
@@ -119,7 +104,7 @@ class TestEveryCommandSkips(FakeGh):
     def test_fleet_check_skips_it(self):
         code, out = quiet(fleet_check.main, [str(self.old)])
         self.assertEqual(0, code)
-        self.assertEqual("skip old-app: archived on GitHub\n", out)
+        self.assertEqual("  skip old-app: archived on GitHub\n", out)
 
     def test_backlog_setup_and_the_maintain_walk_skip_it(self):
         with mock.patch.object(cmd_fleet._backlog_setup, "run_setup") as setup:
@@ -127,8 +112,7 @@ class TestEveryCommandSkips(FakeGh):
         self.assertEqual(0, code)
         setup.assert_not_called()
         self.assertIn("skip old-app: archived on GitHub", out)
-        cfg = placement.Config(root=self.fleet, worktrees=self.fleet / "_worktrees", archive=self.fleet / "_archive", watch=[], allow=[])
-        repos, _ = quiet(repo_state.fleet_repos, cfg.root)
+        repos, _ = quiet(repo_state.fleet_repos, self.fleet)
         self.assertEqual(["live-app"], [p.name for p in repos])
 
 
@@ -203,10 +187,9 @@ class TestTheGuard(FakeGh):
             self.assertEqual([], pretool.verdicts(payload))
 
     def test_the_hook_denies_an_archived_repo_and_stays_silent_for_a_live_one(self):
-        hook = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
         payload = {"tool_name": "Bash", "tool_input": {"command": f"git -C {self.old} push"}, "cwd": str(self.tmp)}
-        out = json.loads(run_hook(hook, payload).stdout)["hookSpecificOutput"]
+        out = json.loads(run_guard(payload).stdout)["hookSpecificOutput"]
         self.assertEqual("deny", out["permissionDecision"])
         self.assertIn("archived on GitHub", out["permissionDecisionReason"])
         payload["tool_input"]["command"] = f"git -C {self.live} push"
-        self.assertEqual("", run_hook(hook, payload).stdout)
+        self.assertEqual("", run_guard(payload).stdout)

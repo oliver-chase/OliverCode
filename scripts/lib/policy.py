@@ -771,9 +771,6 @@ def _other_remote(rest: list[str]) -> bool:
     return bool(words) and words[0] != "origin"
 
 
-def _default_branch(folder: str) -> str:
-    """The branch a push lands on: engineBranch for an OliverCode checkout, else origin/HEAD."""
-    return gitfiles.default_branch(folder)
 
 
 BRANCH_PUSH_MESSAGE = ("{branch} is not the default branch. Decide now without asking the owner: fix it and land it on {default}, discard it, or save it with `olivercode wip`. "
@@ -983,7 +980,7 @@ def evaluate_bash(policy: dict | None, command: str, repo: str = "", root: Path 
             return Decision("deny", "git push --no-verify", "`git push --no-verify` skips every pre-push gate, so the policy refuses it. Run the push without the flag and fix what the gates report. See docs/GATES.md, Pre-push gates.")
         if name == "git" and sub == "push" and _pushes_every_branch(rest):
             return Decision("deny", "git push --mirror", "`git push --mirror`, `--all`, `--branches` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/GATES.md, Permission policy.")
-        default = _default_branch(folder) if name == "git" and sub == "push" else ""  # one git call per push
+        default = gitfiles.default_branch(folder) if name == "git" and sub == "push" else ""  # one git call per push
         if name == "git" and sub == "push":
             gone = [b for b in _deleted_branches(rest) if b in (default, "main", "master")]
             if gone:

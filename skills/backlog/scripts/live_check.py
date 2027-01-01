@@ -44,8 +44,9 @@ def installed_root():
 
 
 def patch_landed(root, branch, commit):
-    """True when `branch` holds a commit with `commit`'s patch ID: a rewritten commit has a new ID but the same patch, which `git cherry` marks "-"."""
-    return gitfiles.run(root or ".", "cherry", branch, commit, f"{commit}^").stdout.startswith("-")
+    """True when `branch` holds a commit with `commit`'s patch ID: a rewritten commit has a new ID but the same patch, which `git cherry` marks "-"; a merge lists each side commit, and every one must be marked."""
+    lines = gitfiles.run(root or ".", "cherry", branch, commit, f"{commit}^").stdout.splitlines()
+    return bool(lines) and all(line.startswith("-") for line in lines)
 
 
 def _missing(oc, commits):
@@ -78,7 +79,7 @@ def live_check(commits, oc, update=run_update, loaded=launchd.loaded, settings=N
                 "run `olivercode update` there and fix what it reports"), None
     head = gitfiles.run(oc, "rev-parse", "--short", "HEAD").stdout.strip()
     proof = [f"installed checkout {head} holds {', '.join(c[:10] for c in commits)}"]
-    files = {f for c in commits for f in gitfiles.run(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split()}
+    files = {f for c in commits for f in gitfiles.run(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", c).stdout.split()}
     settings = settings or Path.home() / ".claude" / "settings.json"
     managed = {script for _, _, script in claude_settings.MANAGED}
     changed = {Path(f).name for f in files if f.startswith("scripts/hooks/")} & managed

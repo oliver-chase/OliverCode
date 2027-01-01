@@ -160,7 +160,7 @@ QUEUE = "gh-queue.jsonl"
 QUEUE_REPORT = "gh-queue-report.txt"
 REPLAY_LOCK = "gh-replay.lock"
 # A queued write that fails this many times leaves the queue for the failure log.
-OWNER_AFTER = 3
+LOG_AFTER = 3
 
 
 def _queue() -> Path:
@@ -217,7 +217,7 @@ def _settle(row_id: str, attempts: int | None = None) -> None:
         failure_log.write_private(_queue(), "".join(json.dumps(r) + "\n" for r in rows) + "".join(line + "\n" for line in unread))
 
 
-def _to_owner(argv: list[str], err: str) -> bool:
+def _to_failure_log(argv: list[str], err: str) -> bool:
     """Send a write that keeps failing, with its command and error, to the failure log. False when either holds a secret, which leaves the write queued."""
     try:
         from lib import owner_queue
@@ -226,7 +226,7 @@ def _to_owner(argv: list[str], err: str) -> bool:
     command, error = " ".join(argv)[:200], err[:200] or "no output"
     if owner_queue.holds_secret(f"{command}\n{error}"):
         return False
-    failure_log.record("owner-queue", f"a queued GitHub write failed {OWNER_AFTER} times and was not sent: run it by hand or drop it {command} {error}")
+    failure_log.record("owner-queue", f"a queued GitHub write failed {LOG_AFTER} times and was not sent: run it by hand or drop it {command} {error}")
     return True
 
 
@@ -266,7 +266,7 @@ def sends_a_write(argv: list[str]) -> bool:
 
 def replay(run=None) -> str:
     """Run the queued gh commands once GraphQL is free; a command that succeeds leaves the queue at once, so it is never sent twice, and one refused because its card is archived is dropped (#1810).
-    Any other failure stays queued and counted until OWNER_AFTER failures move it to the failure log, a rate limit stops the run with no failure, and the report is returned and saved in ~/.olivercode/gh-queue-report.txt ('' for an empty queue)."""
+    Any other failure stays queued and counted until LOG_AFTER failures move it to the failure log, a rate limit stops the run with no failure, and the report is returned and saved in ~/.olivercode/gh-queue-report.txt ('' for an empty queue)."""
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -317,7 +317,7 @@ def _replay(run) -> str:
             lines.append(f"dropped: {cmd} (its card is archived, so GitHub refuses the write)")
             continue
         attempts = row.get("attempts", 0) + 1
-        if attempts >= OWNER_AFTER and _to_owner(argv, err):
+        if attempts >= LOG_AFTER and _to_failure_log(argv, err):
             _settle(row["id"])
             owned += 1
             lines.append(f"logged: {cmd} (failed {attempts} times, so it is in the failure log)")
@@ -453,4 +453,5 @@ def points_refusal(fetch=None, now: float | None = None) -> str:
 
 
 def is_limit(text: str) -> bool:
+    """Whether `text` reads as a GitHub rate-limit message."""
     return bool(LIMIT_TEXT.search(text or ""))

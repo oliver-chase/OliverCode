@@ -37,7 +37,7 @@ def command_stop(wait: float = WAIT_SECONDS, sleep=time.sleep, labels=None) -> i
     for pid in pids:
         try:
             os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # a run another user owns stays alive and lands in the 'left running' report
             pass
     deadline = time.time() + wait
     while (left := [pid for pid in pids if run_lock.pid_alive(pid)]) and time.time() < deadline:

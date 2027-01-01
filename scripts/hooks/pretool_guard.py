@@ -24,7 +24,6 @@ import model_guard  # noqa: E402
 import placement_guard  # noqa: E402
 import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
-from session_check import failed_open  # noqa: E402
 import watch_guard  # noqa: E402
 from lib import brief, failure_log, local_config, main_checkout, placement_gate, policy, saved_state, usage_sessions  # noqa: E402
 
@@ -242,5 +241,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 -- fail open with a stderr note (docs/RULES.md)
-        failed_open("pretool_guard", exc)
+        failure_log.failed_open("pretool_guard", exc)
         raise SystemExit(0)

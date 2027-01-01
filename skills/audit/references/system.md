@@ -40,28 +40,18 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 5. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
 6. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
 7. A reader judges the sweep rows and does not search for them again
-8. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
-9. The audit session runs mutations in a scratch copy, only while `load_guard.py` prints `mutations: yes`, and stops at 10 runs in all. It runs the `fail-open` rows first: it removes each row's gate and runs the test that covers it; a test that fails records the row as protected, and a gate no test covers, or whose test still passes, is filed as an unprotected gate. Then it runs the `edge` rows rule 4 covers: it moves each cutoff, and files a row whose mutation no test fails as a finding
+8. Run the old-version scan in `lenses.md` lens 11, and give its lines to the readers with the batch
+9. The audit session runs mutations in a scratch copy, only while `load_guard.py` prints `mutations: yes`, and stops at the cap `load_guard.py` prints. It runs the `fail-open` rows first: it removes each row's gate and runs the test that covers it; a test that fails records the row as protected, and a gate no test covers, or whose test still passes, is filed as an unprotected gate. Then it runs the `edge` rows rule 4 covers: it moves each cutoff, and files a row whose mutation no test fails as a finding
 
 ## The reviewer brief
 
-Give each reader this brief, one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py <target> --batches 3000`, run in waves as the procedure's `read` step says until no batch is left.
-
-> You are auditing one slice of `<target>`, line by line. Make no edits.
->
-> <what `python3 $OC/scripts/lib/standard.py audit` prints, pasted whole>
->
-> The target is meant to be: `<one sentence>`. Your slice is this batch: `<the batch's files>`. Read every line of every file in full, and name any file you did not finish.
->
-> Apply the twelve lenses in `<path to lenses.md>`, and verify each finding against the code before you report it. Check every count, exit code, and always, only or never claim against the code. Compare each test's name with what it asserts, name each test that touches the real home, `gh` or a system command. Use step 3 of `<path to leftovers.md>` for the old-version kinds. Read `<path to VOICE.md>` first.
->
-> Report only defects with evidence, of every kind: bugs, over-engineering, inefficiency, dead code, optimization, missing, stale or wrong documentation, and functionality gaps. Return a ranked list, each with an id prefixed with its batch (B2-R1, B2-R2 and so on), the lens, `file:line`, the defect in one sentence, the command or code that proves it and the smallest fix. Then add a second list headed "Simplify": every file, function, export, flag, config key, test or gate in your slice that could be deleted, merged, shrunk or replaced by a standard tool with the same behavior, each with the lines it removes and the evidence of use. Then one map row per job in your slice: the job, what it does in one sentence, every file that does it, and the test files that run it (or "none"). Then list your clean files and your totals of files and lines read. Keep it under 1,500 words. The lead re-checks your claims, so cite the exact line and command. Read only: do not run tests, scratch repos or mutations. For a suspected bug or a test that cannot fail, cite the file and line and the one command the lead should run. Each duplicate-test claim names the other test's covering assertion. List each cutoff that rule 4 covers and no test reaches, with the mutation that proves it, for the lead to run.
+The one home of the reader brief is the prompt `read()` in `skills/audit/scripts/audit.py` sends, with the lenses in `references/lenses.md` and the audit standard from `python3 $OC/scripts/lib/standard.py audit`. Its reply has the shape `_shape()` builds: the findings, and `unread` for the files the reader did not finish. Run one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py <target> --batches 3000`, in waves as the procedure's `read` step says until no batch is left.
 
 ## After the reviewers return
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions has `findings.py` do this when it files, as "A chunked audit" in `SKILL.md` describes
-- A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `read` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
+- A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `read` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the mutation cap `load_guard.py` prints goes to the owner as one yes or no question
 
 ## The target design
 
@@ -109,10 +99,10 @@ written here first, before reading starts, and the job table below is filled in 
 so neither is written twice.
 
 - One table, one row per job the target does: `| Job | What it does | Places | Guarded by |`. Places names every file that does the job, code, tests, rules, guides and settings, so a job done in more than one place shows
-- The audit session writes the table from the readers' job rows. It rewrites only the rows with a file in `audit_ledger.py --pending` and keeps every other row as it was. A job that no longer exists loses its row
+- The audit session writes the table from the findings and its own read of the files. It rewrites only the rows with a file in `audit_ledger.py --pending` and keeps every other row as it was. A job that no longer exists loses its row
 - "What it does" is one sentence, with no line-by-line commentary
 - A repo with code a person runs also gets, in the same file, a mermaid diagram of how a request or a run travels through it and a `## Features` table (`| Feature | What it does and how to use it |`). Write them when missing and correct them when they no longer match the code; a miss the audit does not fix is a finding. A repo of only content or settings gets neither
 
 ## Filing
 
-Build a ledger first: one row per finding and per "Simplify" item (each cut), each with its job, before the report goes out. One epic named for the result, such as "Every job has one home", holds the rewrite stories (the procedure's `file` step) and carries no bare line figure.
+Build a ledger first: one row per finding, each with its job, before the report goes out. One epic named for the result, such as "Every job has one home", holds the rewrite stories (the procedure's `file` step) and carries no bare line figure.

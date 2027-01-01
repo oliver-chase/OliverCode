@@ -14,12 +14,12 @@ from pathlib import Path
 
 try:
     from lib import gh_budget, gitfiles, saved_state
-    from lib.local_config import OC_ROOT, load_local
+    from lib.local_config import OC_ROOT, excluded_repos, load_local
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
     import gh_budget  # type: ignore[no-redef]
     import gitfiles  # type: ignore[no-redef]
     import saved_state  # type: ignore[no-redef]
-    from local_config import OC_ROOT, load_local  # type: ignore[no-redef]
+    from local_config import OC_ROOT, excluded_repos, load_local  # type: ignore[no-redef]
 
 TTL_SECONDS = 24 * 3600
 OFF_ENV = "OLIVERCODE_ARCHIVED"  # "off" skips every lookup; the test harness sets it so no test reaches GitHub
@@ -30,6 +30,11 @@ _said: set[str] = set()
 SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
 MAX_DEPTH = 3
 WORKTREES = "_worktrees.noindex"
+
+
+def story_worktree(repo: str = "[^/]+") -> re.Pattern:
+    """The pattern of a story worktree's folder, `/_worktrees(.noindex)/REPO-N`, in a path or command line; group 1 is N, and REPO is regex text. The layout is written only here."""
+    return re.compile(rf"/{re.escape(WORKTREES.removesuffix('.noindex'))}(?:\.noindex)?/{repo}-(\d+)(?![^/\s])")
 
 
 def _gh(args: list[str]) -> tuple[int, str]:
@@ -107,8 +112,8 @@ def skipped(name: str, repo_path: Path | str) -> bool:
 
 
 def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
-    """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
-    a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
+    """(commits the checkout trails origin/BRANCH by, its state): 'clean' when it is on BRANCH with no edits and no local commits, so
+    a fast-forward is safe, else 'edited', 'diverged' or 'off main' (off BRANCH, the literal callers compare). Fetches first when asked."""
     if fetch:
         gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
     behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)
@@ -147,16 +152,18 @@ def repos(root: Path) -> list[Path]:
             if not p.name.startswith("_") and (p / ".git").is_dir()]
 
 
+NOSYNC = ".git.nosync"  # the git folder a repo moved out of a synced place keeps
+
+
 def fleet_repos(root: Path) -> list[Path]:
     """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an archived repo or one the owner excluded with `olivercode repos`.
     An excluded one is dropped with no GitHub call and no line printed, since the owner already answered (#3315)."""
-    from lib import hygiene  # late: run as a script, this file has no `lib` package for hygiene to import gitfiles from
     found = repos(root)
     if root.is_dir():
         have = {p.resolve() for p in found}
         found += [p for p in sorted(root.iterdir()) if p.resolve() not in have
-                  and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
-    excluded = set(load_local().get("excludedRepos", []))
+                  and not p.name.startswith("_") and (p / NOSYNC).is_dir()]
+    excluded = set(excluded_repos())
     return [p for p in found if p.name not in excluded and not skipped(p.name, p)]
 
 
@@ -231,10 +238,10 @@ def config() -> Config:
                   work=_p(local["workRoot"]) if local.get("workRoot") else None)
 
 
-def main_checkout(path: Path) -> Path | None:
-    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout or is not in a git repo (#1575)."""
+def main_checkout(path: Path, own: bool = False) -> Path | None:
+    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout (unless `own`) or is not in a git repo (#1575)."""
     common = gitfiles.run(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=30)
     if common.returncode or not common.stdout.strip():
         return None
     main = Path(common.stdout.strip()).resolve().parent
-    return None if main == path.resolve() or not main.is_dir() else main
+    return None if (main == path.resolve() and not own) or not main.is_dir() else main

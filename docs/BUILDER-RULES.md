@@ -5,7 +5,7 @@ The working rules a builder follows. They are not CLAUDE.md, VOICE.md or DESIGN.
 ## Brief
 
 - The runner logs the story and closes it, so you never log or close
-- Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
+- Leave production deploys, payments, credentials, deleting data, spending money, sending messages and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
 - When every scenario is already met, commit nothing and report each scenario by name, each followed by a line starting `Run output:` and the output of its live run
 - Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`

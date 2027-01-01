@@ -4,13 +4,11 @@ comment limit that is ending. It queues nothing, and a warning holds no title, t
 import json
 import re
 import subprocess
-import sys
-from datetime import datetime, timedelta, timezone
+import time
 
-from lib import gh_budget
-from lib.local_config import OC_ROOT
+from lib import failure_log, gh_budget, usage_sessions
+from lib.claims import own_people
 
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
 LINK = re.compile(r"https?://|\bwww\.", re.I)
 
@@ -40,7 +38,7 @@ def _limit(slug: str) -> list[str]:
     if found is None:
         return [f"the comment limit of {slug} was not checked: GitHub is held or the read failed"]
     ends = found.get("expires_at")
-    if not ends or datetime.fromisoformat(ends.replace("Z", "+00:00")) - datetime.now(timezone.utc) > timedelta(days=30):
+    if not ends or usage_sessions.iso_epoch(ends) - time.time() > 30 * 86400:
         return []
     return [f"the comment limit on {slug} ({found.get('limit')}) ends on {ends[:10]}"]
 
@@ -48,8 +46,7 @@ def _limit(slug: str) -> list[str]:
 def warn(slugs: list[str]) -> list[str]:
     """One line for each issue or issue comment made on a board in the last 7 days by an author who is not the repo's own people, and the
     comment limit lines. A line holds no title, text, link or page address, since sessions read the report. A failed read is a line of its own (#1634)."""
-    from log_action import own_people  # noqa: PLC0415
-    since, lines = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"), []
+    since, lines = failure_log.stamp(time.time() - 7 * 86400), []
     for slug in slugs:
         issues, comments = rest_rows(f"repos/{slug}/issues?state=all&since={since}&per_page=100"), rest_rows(f"repos/{slug}/issues/comments?since={since}&per_page=100")
         if issues is None or comments is None:

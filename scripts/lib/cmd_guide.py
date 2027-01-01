@@ -6,8 +6,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from lib import launchd, local_config
-from lib.cli import COMMANDS, first_sentence
+from lib import context_budget, launchd, local_config
+from lib.cli import COMMANDS, spend_cap_words, first_sentence
 from lib.skills_catalog import skill_dirs
 
 # How work runs, printed first (#972). cmd_install's introduction quotes THREAD_LINE.
@@ -22,8 +22,8 @@ THREAD_LINE = "The thread that started a run is the one to steer it. Asking wher
 
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
 HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
-              "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
-              "Spending is at API prices and stops at 100 US dollars unless you name a cap or say no cap; a goal run has it too.")
+                "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
+                f"Spending is at API prices and stops at {spend_cap_words()} unless you name a cap or say no cap; a goal run has it too.")
 
 # The habits that keep OliverCode cheap, printed by the guide and by the first install's introduction, one line each (#991).
 USING_IT_WELL = (
@@ -48,10 +48,10 @@ COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
     ("Check and maintain your setup", "health · maintain · limits · place · clean · repos · policy · never-ship"),
     ("Build and deliver work",
-     "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
+     "drain · stop · resume · where · watch · land · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "owner · found · report"),
-    ("Releases and documentation", "commit-check · guide"),
+    ("Releases and documentation", "commit-check · promote · guide"),
 )
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
 SETTING_LINES = {
@@ -103,9 +103,7 @@ def skill_triggers(oc_root: Path) -> list[tuple[str, str]]:
     """Each (skill, what it does and the phrases that load it) pair from the skills' own descriptions, sorted by name."""
     rows = []
     for md in (d / "SKILL.md" for d in skill_dirs(oc_root / "skills")):
-        m = re.search(r"^description:\s*(.*?)(?=^\w[\w-]*:|^---)", md.read_text(encoding="utf-8"), re.S | re.M)
-        if m:
-            text = " ".join(m.group(1).strip().lstrip(">|-").strip().strip("\"'").split())
+        if text := context_budget.skill_description(md).strip("\"'").strip():
             sentences = [s.strip().rstrip(".") + "." for s in re.split(r"(?<=\.)\s+", text) if s.strip()]
             trigger = next((s for s in sentences[1:] if s.lower().startswith(("trigger", "use when", "use it when"))), "")
             rows.append((md.parent.name, " ".join(filter(None, (sentences[0] if sentences else "", trigger)))))
@@ -227,17 +225,13 @@ def _skills_topic(oc_root: Path) -> list[str]:
     return out
 
 
-def _design_topic(oc_root: Path) -> list[str]:
-    return ["Your design file", "", "  Set designFile in olivercode.local.json to your own path, then run `olivercode install` to link it as ~/.claude/DESIGN.md."]
-
-
 def _tour_topic(oc_root: Path) -> list[str]:
     saved = local_config.load_local()
     groups = (
         ("Following your work", [("ways", " ".join(status_steps()))]),
         ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
         ("Skills", skill_triggers(oc_root)),
-        ("Modes, and how to ask for each", [(name, line) for name, line in MODE_LINES.items()]),
+        ("Modes, and how to ask for each", list(MODE_LINES.items())),
         ("Scheduled jobs", [(job.command, f"{job.summary}, {job.when}. `olivercode {job.command} --schedule` turns it on") for job in launchd.install_jobs()]),
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
@@ -250,7 +244,7 @@ def _tour_topic(oc_root: Path) -> list[str]:
     return out
 
 
-TOPICS = {"skills": _skills_topic, "design": _design_topic, "tour": _tour_topic}
+TOPICS = {"skills": _skills_topic, "design": lambda _: ["Your design file", "", "  Set designFile in olivercode.local.json to your own path, then run `olivercode install` to link it as ~/.claude/DESIGN.md."], "tour": _tour_topic}
 
 
 def command_guide(oc_root: Path, name: str | None = None) -> int:

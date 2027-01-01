@@ -20,7 +20,7 @@ if [ -n "$ID_ORIGIN" ]; then
     [ "${id_cached_owner:-}" = "${ID_ORIGIN%%/*}" ] && ID_TYPE="${id_cached_type:-}"
   fi
   if [ -z "$ID_TYPE" ] && command -v gh >/dev/null 2>&1; then
-    ID_TYPE="$("${LAUNCHER:-olivercode}" gh-limit run -- gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
+    ID_TYPE="$(gh_limited api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
     if [ -n "$ID_TYPE" ] && [ -n "$ID_CACHE" ]; then printf '%s %s\n' "${ID_ORIGIN%%/*}" "$ID_TYPE" > "$ID_CACHE" 2>/dev/null || true; fi
   fi
   [ "$ID_TYPE" = "Organization" ] && ID_ORG=1
@@ -108,7 +108,7 @@ for number, line in enumerate(sys.stdin, 1):
   while IFS= read -r id_file; do
     [ -n "$id_file" ] || continue
     case "$id_file" in
-      .secrets/*|scratch/*|.githooks/*|docs/backlog-config.json|docs/IDENTIFIER-GATE.json) continue ;;
+      .secrets/*|scratch/*|.githooks/pre-commit|.githooks/pre-push|.githooks/commit-msg|docs/backlog-config.json|docs/IDENTIFIER-GATE.json) continue ;;
     esac
     matches_glob "$id_file" "$ID_LOCAL" && continue
     merged_exempt "$id_file" docs/IDENTIFIER-GATE.json localData && continue

@@ -4,10 +4,9 @@ Each state's places are the claim, the worktree, the run-log row, the card's Sta
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
 from typing import NamedTuple
 
-from lib import agent_loop, claims, gh_budget, owner_queue
+from lib import agent_loop, claims, failure_log, gh_budget, owner_queue
 
 import log_action  # noqa: E402  claims puts the backlog skill's scripts on the path
 
@@ -66,7 +65,7 @@ def release(io, n: int, landed: bool = False) -> bool:
     due = n not in io.noted["Claim"] or ((landed or io.finished) and n not in io.noted["Claim released"])
     why = (gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")) if due else ""
     if due and not why:
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stamp = failure_log.stamp()
         try:
             log_action.post_comment(io.slug, n, f"Claim released\n- Session: {io.agent}\n- Reason: builder finished\n- Time: {stamp}", io.api)
             io.noted["Claim released"].add(n)
@@ -102,10 +101,6 @@ def close_lines(slug: str, n: int, kinds: tuple, reason: str, answer: str) -> in
     return done
 
 
-def write_body(io, n: int, body: str) -> bool:
-    return not io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode
-
-
 def settle_write(story: Story, note: str, line: dict | None, body: str, card: str) -> str:
     """The writes of a settle move, in order, so a refusal stops the rest: the comment NOTE, the owner's queue LINE, the body, then the card.
     Returns '' once all are written, else 'comment' or 'body' for the write GitHub refused."""
@@ -115,7 +110,7 @@ def settle_write(story: Story, note: str, line: dict | None, body: str, card: st
     if line:
         from lib import drain_io  # it imports this module
         drain_io.queue(io, **line)
-    if body and not write_body(io, n, body):
+    if body and io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode:
         return "body"
     if card:
         io.set_card(n, {"status": card})

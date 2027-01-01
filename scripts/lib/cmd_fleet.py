@@ -14,7 +14,7 @@ from lib.cli import require_dir, take_flag, take_value
 from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import OC_ROOT
 from lib.local_config import from_update as _from_update
-from lib.local_config import load_local as _load_local
+from lib.local_config import excluded_repos
 from lib.local_config import private_repos as _private_repos
 from lib.local_config import setting
 
@@ -104,7 +104,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     repair = bool(setting("repairIncluded"))
     quiet = from_update and repo is not None and repair  # update's sync of one included repo prints nothing unless it fails
     say = (lambda *_: None) if quiet else print
-    excluded = set(_load_local().get("excludedRepos", []))  # the owner's `olivercode repos` answer: left out with no line printed (#3315)
+    excluded = set(excluded_repos())  # the owner's `olivercode repos` answer: left out with no line printed (#3315)
     targets = [(name, root, True) for name, root in private.items()]
     targets += [(root.name, root, False) for root in _repo_state.repos_under_root(placement.config().root, oc_root)
                 if root.resolve() not in listed_paths and root.name not in excluded]
@@ -191,5 +191,3 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     say(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos or refused else 0
-
-

@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextlib
 import getpass
 import io
-import json
 import os
 import platform
 import re
@@ -21,7 +20,7 @@ from pathlib import Path
 from lib import gh_budget
 from lib import agent_loop, board_api, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
-from lib import local_config, saved_state, update_state
+from lib import local_config, saved_state, update_state, usage_sessions
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, limits, storage
 from lib.health_report import NO_ADVICE
@@ -38,12 +37,10 @@ TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.jso
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
-# The steps whose owner lines a run with --fix may close, besides health, which counts when it ran, and suite, which no longer runs, so a leftover line of it closes.
-# The last five no longer run either, so a leftover line of each closes too.
-STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced",
-         "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
+# The steps whose owner lines a run with --fix may close, besides health, which counts when it ran.
+STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced", "placement", "docs", "hooks")
 # run only on this machine's own config
-MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
+MACHINE_STEPS = ("checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
                  "temp sweep", "backups", "update", "waiting")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
@@ -158,7 +155,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     for repo in repo_state.fleet_repos(cfg.root):
         if (base := _base_ref(repo)) is None:
             continue
-        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES | {agent_loop.default_branch(repo)}
+        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES | {gitfiles.default_branch(repo)}
         merged = set(gitfiles.run(repo, "branch", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split())
         theirs = placement.CLOSED_BRANCH.fullmatch if repo.resolve() in swept else lambda _: None
         mergeable = sorted(b for b in merged - busy if not theirs(b))
@@ -281,7 +278,7 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     root = root or OC_ROOT
     fetched = gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
     failed = [Problem("checkout", f"{root}: git fetch failed: {fetched.stderr.strip()[:200]}", fixable=True, unread=True)] if fetched.returncode else []
-    branch = agent_loop.default_branch(root)
+    branch = gitfiles.default_branch(root)
     behind, state = repo_state.main_checkout_lag(root, branch=branch)
     from lib import main_checkout
     drifted = failed + [Problem("checkout", line) for line in main_checkout.drift(root)]
@@ -508,6 +505,15 @@ def _backlog_repos(cfg: placement.Config):
             yield repo, board, slug
 
 
+def _each_backlog_repo(cfg: placement.Config, what: str):
+    """(repo, board, slug) for each repo `_backlog_repos` reads; one whose config cannot be read prints its fail-open line for `what` and is skipped."""
+    for repo, board, slug in _backlog_repos(cfg):
+        if slug is None:
+            print(f"maintain: the {what} for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
+            continue
+        yield repo, board, slug
+
+
 def swept_repos(cfg: placement.Config) -> set[Path]:
     """The main checkout of each repo whose closed stories `placement.sweep` clears."""
     return {placement.main_checkout(r) or r.resolve() for r, _, s in _backlog_repos(cfg) if s}
@@ -563,7 +569,7 @@ def check_pull_requests(cfg: placement.Config, fix: bool) -> list[Problem]:
             found.append(Problem("pull requests", f"the open pull requests of {slug} were not "
                                                   f"checked: {why}", unread=True))
         for pr in pulls or []:
-            if now - datetime.fromisoformat(pr["updated_at"].replace("Z", "+00:00")) <= STALE_PULL:
+            if now - datetime.fromtimestamp(usage_sessions.iso_epoch(pr["updated_at"]), timezone.utc) <= STALE_PULL:
                 continue
             ref, who = f"{slug}#{pr['number']}", (pr.get("user") or {}).get("login") or "unknown"
             head = str((pr.get("head") or {}).get("ref", ""))
@@ -629,10 +635,7 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     if not fix:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
-    for repo, board, slug in _backlog_repos(cfg):
-        if slug is None:
-            print(f"maintain: the epic check for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
-            continue
+    for repo, board, _ in _each_backlog_repo(cfg, "epic check"):
         try:
             complete_story.close_epics(board, repo)
         except Exception as exc:  # noqa: BLE001 -- one repo's epic check never stops the daily repair
@@ -647,10 +650,7 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
     from lib import owner_queue
-    for repo, board, slug in _backlog_repos(cfg):
-        if slug is None:
-            print(f"maintain: the measure readback for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
-            continue
+    for repo, board, slug in _each_backlog_repo(cfg, "measure readback"):
         try:
             due = complete_story.readback_due(slug, board_api.gh_api, board.get("measureCommands", ()))
         except Exception as exc:  # noqa: BLE001 -- one repo's readback never stops the daily repair
@@ -670,21 +670,6 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
-def check_temporary(fix: bool) -> list[Problem]:
-    """A `temporary` record saved by the removed gap command is named with its undo command, and --fix then drops the key."""
-    path, data = local_config.local_path(), local_config.load_local()
-    if "temporary" not in data:
-        return []
-    records = [r for r in data["temporary"] if isinstance(r, dict)] if isinstance(data["temporary"], list) else []
-    found = [Problem("temporary", f"{r.get('change')}: no longer tracked, so undo it yourself with `{r.get('undo')}` when {r.get('until')} is met", fixable=True) for r in records]
-    if fix:
-        del data["temporary"]
-        failure_log.write_private(path, json.dumps(data, indent=2) + "\n")
-        for problem in found:
-            problem.fixed = True
-    return found
-
-
 def check_engine_failures(fix: bool) -> list[Problem]:
     """A hook crash of the last 24 hours is one owner line. On a maintainer's install, CI that failed on the engine branch with no open story
     carrying its failing line gets one P0 through intake.file_base_story, with that line."""
@@ -699,7 +684,7 @@ def check_engine_failures(fix: bool) -> list[Problem]:
         return found
     cfg = local_config.backlog_config(OC_ROOT)
     slug, gh = f"{cfg['repoOwner']}/{cfg['repoName']}", partial(board_api.gh_api, lane="maintain")
-    run = intake.failed_ci_run(slug, gh, agent_loop.default_branch(OC_ROOT))
+    run = intake.failed_ci_run(slug, gh, gitfiles.default_branch(OC_ROOT))
     jobs = intake.api_json(gh, f"repos/{slug}/actions/runs/{run['id']}/jobs").get("jobs") or [] if run else []
     bad = next((j for j in jobs if j.get("conclusion") == "failure" and j.get("id")), None)
     log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs", "--allow-escape-sequences"]) if bad else None
@@ -762,7 +747,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
               *check_run_folders(fix), *check_hooks_path(cfg, fix),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_test_growth(cfg, fix), *check_worktree_hooks(cfg)]
-    machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
+    machine = [*check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix),
                *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix), *check_waiting()] if fleet is None else []
@@ -778,7 +763,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     if start:  # last, so the steps above ran on one version of the code
         problems += check_update(start)
     if fix:
-        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), "suite", *(("test growth",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("test growth",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 
@@ -807,7 +792,7 @@ def _folded_step(problems: list[Problem]) -> list[str]:
     whose commit hooks predate origin/main and the fix (none when it differs nowhere or the read failed), and one for the loose files."""
     lines = []
     if places := [p.text.split(HOOKS_MARK)[0] for p in problems if p.step == "hooks" and not p.unread]:
-        base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
+        base = f"origin/{gitfiles.default_branch(OC_ROOT)}"
         lines.append(f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: {', '.join(places)}. "
                      f"Rebase each with `git -C \"<path>\" rebase {base}`, then run `olivercode worktree fix \"<path>\"` on each")
     if any(p.step == "placement" and _folded(p) for p in problems):
@@ -915,8 +900,8 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
 
 
 def report(problems: list[Problem], fix: bool) -> int:
-    """Log every step to maintenance.log and print only each owner decision with its recommendation, so a run that needs nothing prints nothing."""
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Log every step to maintenance.log and the failure log once, and print and queue only a step DECISION names, with its recommendation, so a run that needs nothing prints nothing."""
+    stamp = failure_log.stamp()
     lines = [f"OliverCode maintain {stamp} ({'fixing' if fix else 'checking only'})",
              f"  interpreter: {sys.executable} ({sys.version_info[0]}.{sys.version_info[1]})"]
     left, asked = 0, []
@@ -930,15 +915,16 @@ def report(problems: list[Problem], fix: bool) -> int:
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION" and not _folded(p):  # the hooks and loose-file steps ask once for all, below
+        if state == "NEEDS A DECISION" and p.step in DECISION and not _folded(p):  # the hooks and loose-file steps ask once for all, below
             asked.append(_owner_step(p))
             _queue_decision(asked[-1])
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
     for line in _folded_step(problems):
-        asked.append(line)
-        _queue_decision(line)
+        if _step_name(line) in DECISION:
+            asked.append(line)
+            _queue_decision(line)
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)

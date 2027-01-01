@@ -132,11 +132,12 @@ class ValidatedPush(unittest.TestCase):
         self.assertIn("validated", result.output)
 
     def test_an_unresolved_launcher_fails_closed_and_names_the_fix(self):
-        (self.tmp / "emptyhome").mkdir()
+        (self.tmp / "emptyhome" / ".claude").mkdir(parents=True)
+        (self.tmp / "emptyhome" / ".claude" / ".olivercode-install.json").write_text("{}\n")  # an install record: the launcher is broken, not absent
         base = dict(self.env)  # each row starts from setUp's env, not from the row before it
         unset = {k: v for k, v in base.items() if k != "OLIVERCODE_LAUNCHER"}
         for state, env, fix in (
-            ("no launcher anywhere", {**unset, "HOME": str(self.tmp / "emptyhome")}, "ln -sf"),
+            ("an install record and no launcher", {**unset, "HOME": str(self.tmp / "emptyhome")}, "ln -sf"),
             ("OLIVERCODE_LAUNCHER names a missing file", {**base, "OLIVERCODE_LAUNCHER": str(self.tmp / "nope")},
              "OLIVERCODE_LAUNCHER"),
         ):

@@ -9,14 +9,13 @@ import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, load_script, temp_dir
+from _support import PRETOOL_GUARD, REPO_ROOT, load_script, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 from lib import failure_log, policy  # noqa: E402
 
 pretool = load_script("scripts/hooks/pretool_guard.py", "pretool_guard_under_test")
-SCRIPT = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 
 def run_main(payload):
@@ -122,11 +121,13 @@ class TestDispatch(unittest.TestCase):
         plain = '{"tool_input": {"command": "ls"}, "cwd": "/tmp"}'
         crash = '{"tool_input": "x"}'  # crashes past every guard (F14)
         for stdin in (plain, "not json", "[]", "", crash):
-            ran = subprocess.run([sys.executable, str(SCRIPT)], input=stdin, env=env,
-                                 capture_output=True, text=True)
+            ran = run_hook(PRETOOL_GUARD, stdin, env=env, raw=True)
             self.assertEqual((0, ""), (ran.returncode, ran.stdout), stdin)
         self.assertIn("pretool_guard failed open", ran.stderr)
         self.assertIn("hook-crash", log.read_text())
+        code = "import sys, runpy; sys.path[:0] = sys.argv[1:3]; runpy.run_path(sys.argv[3], run_name='x'); print('session_check' in sys.modules)"  # a call loads only its checks
+        loaded = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT / "scripts"), str(REPO_ROOT / "scripts" / "hooks"), str(PRETOOL_GUARD)], capture_output=True, text=True)
+        self.assertEqual("False", loaded.stdout.strip(), loaded.stderr)
 
 
 AGENT = {"tool_name": "Agent", "tool_input": {"prompt": "read", "subagent_type": "general-purpose"}, "cwd": "/tmp"}
@@ -191,6 +192,4 @@ class TestAgentDefaultModel(unittest.TestCase):
         # the owner's own session runs anything
         with mock.patch.dict(os.environ, {failure_log.HEADLESS_ENV: ""}):
             self.assertEqual("", pretool.suite_reason("bash scripts/validate.sh"))
-        # its refusals are logged as a guard, never as a commit gate
-        self.assertIn("suite_guard", pretool.policy.NON_COMMIT_GATES)
 

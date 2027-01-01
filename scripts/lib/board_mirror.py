@@ -7,11 +7,7 @@ import fcntl
 import time
 from pathlib import Path
 
-try:
-    from lib import gh_budget, saved_state
-except ImportError:  # loaded bare, with scripts/lib on the path (batch_project.py and check_board_hygiene.py)
-    import gh_budget
-    import saved_state
+from lib import gh_budget, saved_state
 
 FRESH_SECONDS = 600
 

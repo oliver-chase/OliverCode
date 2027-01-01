@@ -155,7 +155,7 @@ def main() -> int:
     if cmd == "guide":
         _reject_extra(cmd, argv[1:])
         return command_guide(OC_ROOT, argv[0] if argv else None)
-    if cmd == "conform":
+    if cmd == "conform":  # an update from 2.0.0 runs this after the pull (#3346)
         _reject_extra(cmd, argv)
         print("'conform' is retired. `olivercode health` now checks each repo against docs/CONTRACT.md")
         return 0

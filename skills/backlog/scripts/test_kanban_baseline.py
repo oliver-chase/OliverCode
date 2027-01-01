@@ -1,5 +1,4 @@
 """Test the kanban baseline checker against saved field lists. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import json
 import os

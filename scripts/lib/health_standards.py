@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import cli, gitfiles, hygiene, model, repo_gates, repo_state, saved_state, standard
+from lib import cli, gitfiles, model, repo_gates, repo_state, saved_state, standard
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.launcher import launcher_problem
@@ -234,7 +234,7 @@ def system_map_lack(repo: Path) -> str:
     """What docs/SYSTEM-MAP.md lacks of a diagram and a feature list in a repo with code a person runs, or "" (it adds no Gap, so no repair story)."""
     from lib import policy
 
-    if policy.repo_kind(policy.load(repo)) != "code" or not gitfiles.tracked_files(repo, "--", *(f"*{s}" for s in hygiene.CODE_SUFFIXES)):
+    if policy.repo_kind(policy.load(repo)) != "code" or not gitfiles.tracked_files(repo, "--", *(f"*{s}" for s in standard.CODE_SUFFIXES)):
         return ""
     path = repo / standard.MAP_FILE
     text = path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
@@ -339,24 +339,35 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
             why = cli.gap_line(f"{', '.join(bare)} launches Chromium with a profile folder and no mock keychain flag, so macOS may raise a keychain dialog",
                                f"add {standard.KEYCHAIN_FLAGS} to the launch")
             gaps.append(Gap("browser-keychain", why, "", tuple(bare), warn=True))
+    if gap := _needs_gap(repo, oc_root):
+        gaps.append(gap)
     return gaps
+
+
+def _needs_gap(repo: Path, oc_root: Path) -> Gap | None:
+    """A warning naming how many files of the repo need OliverCode, or say the scan did not run. It changes nothing: the audit files the repair."""
+    scripts = str(oc_root / "skills" / "audit" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        import portability
+        rows, _ = portability.repo_needs(repo)
+    except (ImportError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return Gap("needs-olivercode", f"the scan for code that needs OliverCode was not checked: {error}", "", (), warn=True)
+    finally:
+        sys.path.remove(scripts)
+    if not rows:
+        return None
+    files = sorted({rel for _, rel, _ in rows})
+    why = f"{len(files)} file(s) need OliverCode to run, and the repo works for no one without it"
+    return Gap("needs-olivercode", why, f"ask for an audit of {repo.name}: it files one story that repairs them and proves the same result before and after", tuple(files), warn=True)
 
 
 def _read_github(stop: dict, requirement: str, read) -> Gap | None:
     """What `read()` finds for one requirement, or a skipped Gap once GitHub is on hold or a read has failed (#1834). The first
-    failure sets stop["why"], so no later GitHub read is made in the run. When parallel reads run, the lock guards the check and set,
+    failure sets stop["why"], so no later GitHub read is made in the run. `stop["_lock"]` guards the check and set,
     never during the read itself."""
-    lock = stop.get("_lock")
-    if lock:
-        lock.acquire()
-    try:
-        if stop["why"]:
-            reason = stop["why"]
-        else:
-            reason = None
-    finally:
-        if lock:
-            lock.release()
+    with stop["_lock"]:
+        reason = stop["why"] or None
     if reason is None:
         try:
             return read()
@@ -364,15 +375,10 @@ def _read_github(stop: dict, requirement: str, read) -> Gap | None:
             from lib import gh_budget
             if gh_budget.is_limit(str(exc)):
                 gh_budget.note_limit(who="health", resources=gh_budget.limit_resources("gh", str(exc)))
-            if lock:
-                lock.acquire()
-            try:
+            with stop["_lock"]:
                 if not stop["why"]:
                     stop["why"] = f"the GitHub read failed ({exc})"
-            finally:
-                if lock:
-                    lock.release()
-            reason = stop["why"]
+                reason = stop["why"]
     return Gap(requirement, f"{reason}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
 
 
@@ -448,7 +454,6 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     def check_repo(item):
         name, path, engine = item
         result_gaps = []
-        result_info = []
 
         if not engine:
             result_gaps = [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
@@ -465,7 +470,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
                 current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not drift
                 result_gaps.append(("hooks", why, fix, current))
 
-        return name, path, result_gaps, result_info
+        return name, path, result_gaps
 
     # Run checks in parallel with a pool of 8 workers
     repo_results = []
@@ -473,8 +478,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
         repo_results = list(pool.map(check_repo, to_check))
 
     # Build problems from results in the same order
-    for name, path, gaps, result_info in repo_results:
-        problems.extend(result_info)
+    for name, path, gaps in repo_results:
         granted = contract_exceptions(path)
         for requirement, why, fix, warning in gaps:
             if requirement in granted:

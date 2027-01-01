@@ -9,13 +9,14 @@ RULES_FILE = "docs/BUILDER-RULES.md"
 # What docs/SYSTEM-MAP.md holds of a repo with code a person runs: the reader, the audit and health look for these marks
 MAP_FILE = "docs/SYSTEM-MAP.md"
 MAP_PARTS = (("a diagram", "```mermaid"), ("a feature list", "## Features"))
+CODE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".cs", ".php", ".swift")  # code files: a repo holding one is asked for a system map
 MAP_RULE = (f"{MAP_FILE} of a repo with code a person runs holds a mermaid diagram of how it connects and a `## Features` table of what each feature does and how to use it. "
             "A repo of only content or settings needs neither")
 CONFIG_RULE = ("the code does the task, and a value that another user, company, account, provider or brand would really change goes in one config the project already uses, "
                "or one small file with an example when it has none. Such an entry counts as asked for by the story. Secrets come only from the environment or a secret store, "
                "and a missing setting stops with a message that names it. Everything else stays a plain constant, with no option nobody asked to change. "
                "In a project its owner records as `Sharing: personal - reason` in its README or docs/SHARING.md, a hardcoded value is no finding, but a secret still is; "
-               "a product built in any other repo works with no OliverCode command, folder, setting or skill in its setup, run, checks, alerts or user documents, "
+               "a product built in any other repo, a personal one too, works with no OliverCode command, module, folder, setting or skill in its code, setup, run, checks, alerts or user documents, "
                "and the files OliverCode manages for the maintainer, such as commit hooks and quality files, are allowed but never needed to use the product")
 OC_ROOT = Path(__file__).resolve().parents[2]
 
@@ -98,7 +99,7 @@ def rules_section(heading: str, repo=None) -> str:
 
 def build_stage(repo=None) -> str:
     """The build stage: the file's Build bullets, then the tests and bloat rules and the refusals the gates print."""
-    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- {BROWSER}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
+    return (f"Your stage is the build.\n- Reproduce a fault with the story's Reproduced command before changing code, name the cause, and run the command again after the fix\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- {BROWSER}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
 
 
 def text(stage: str, repo=None) -> str:

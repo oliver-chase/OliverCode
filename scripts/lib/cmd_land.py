@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, local_config, maintain, model, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
+from lib.status_rows import kept_rows
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib import gitfiles
 
@@ -150,7 +151,7 @@ def refusal(wt: Path) -> tuple[str, str]:
 def story_title(wt: Path, story: str) -> str:
     """The story's title, or "" when it cannot be read."""
     slug = land_steps.story_slug(wt)
-    return (land_steps.gh(f"repos/{slug}/issues/{story}", "--jq", ".title") or "").strip() if slug else ""
+    return (board_api.gh_text(f"repos/{slug}/issues/{story}", "--jq", ".title") or "").strip() if slug else ""
 
 
 def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None:
@@ -166,7 +167,7 @@ def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None
                 log.write(line + "\n")
                 print(line, flush=True)
             return
-        land_steps.gh(f"repos/{slug}/issues/{story}/comments", "-f", f"body={text}")
+        board_api.gh_text(f"repos/{slug}/issues/{story}/comments", "-f", f"body={text}")
 
 
 def pending_step(wt: Path, story: str, body: str, log) -> None:
@@ -242,7 +243,7 @@ def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[
     main = land_steps.main_checkout(wt)
     if main and main != wt and land_steps.link_venv(main, wt):
         log.write(f"linked the dependency folders of {main} into {wt}\n")
-    base = agent_loop.default_branch(wt)
+    base = gitfiles.default_branch(wt)
     if body is None:
         log.write(f"Refused: story #{story} could not be read over REST, so its Files area is "
                   "unknown and nothing landed.\n")
@@ -345,7 +346,7 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
     gained = names(prior, since)
     if land_steps.other_code(own) and land_steps.other_code(gained):
         return False
-    tests = set(land_steps.validate_tests(wt, since))
+    tests = set(land_steps.validate_tests(wt, list(own)))
     texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
                       for t in tests if (wt / t).is_file())
     modules = {Path(p).stem for p in gained if p.endswith(".py")}
@@ -363,8 +364,8 @@ def cleanup(wt: Path) -> list[str]:
     Nothing is removed while the worktree has uncommitted changes or a commit that is not on origin/main, and main is never touched."""
     branch = gitfiles.run(wt, "branch", "--show-current").stdout.strip()
     main = land_steps.main_checkout(wt)
-    if main is None or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{agent_loop.default_branch(wt)}").returncode != 0:
-        return [f"Kept {wt}: it has commits that are not on origin/{agent_loop.default_branch(wt)}."]
+    if main is None or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{gitfiles.default_branch(wt)}").returncode != 0:
+        return [f"Kept {wt}: it has commits that are not on origin/{gitfiles.default_branch(wt)}."]
     if gitfiles.run(wt, "status", "--porcelain").stdout.strip():
         return [f"Kept {wt}: it has uncommitted changes."]
     lines = [placement.remove_checkout(wt)]
@@ -409,13 +410,11 @@ def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) 
     agent_loop.log_stage(key, repo, "claimed", runner="thread", at=failure_log.stamp(began), **named)  # the claim is when the window began, so time to land is not zero
     lead = usage_sessions.transcript(session)
     if lead:
-        from lib import cmd_status  # local import: only a chat landing reads the whole history
-
         try:
             with failure_log.locked(failure_log.home() / "chat-tokens"):  # a second landing waits, then reads the rows this one wrote
                 # one token row for the lead transcript and each subagent transcript that has messages no earlier row of the session counted. The count starts at the
                 # latest earlier landing, and also takes what lies from BEGAN to the first counted moment, as when this branch is older than the one that landed first.
-                earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
+                earlier = [r for r in kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
                 counted = (min(r["from"] for r in earlier), max(r["until"] for r in earlier)) if earlier else None
                 start, end, seen = min(began, counted[1]) if counted else began, time.time(), set()
                 for runner, path in [("thread", lead), *(("subagent", p) for p in usage_sessions.subagents(lead))]:  # a workflow's agents sit a folder deeper
@@ -465,7 +464,7 @@ def command_land(argv: list[str]) -> int:
         return 1
     slug = land_steps.story_slug(wt)
     failed = _failed_checks(slug, sha) if slug and sha else []
-    root, branch = land_steps.main_checkout(wt), agent_loop.default_branch(wt)  # read before cleanup removes the worktree
+    root, branch = land_steps.main_checkout(wt), gitfiles.default_branch(wt)  # read before cleanup removes the worktree
     for line in cleanup(wt):
         print(line)
     if failed:
@@ -495,7 +494,7 @@ def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
 def _check_runs(slug: str, sha: str) -> list[dict] | None:
     """The check runs of a commit over REST, or None when they could not be read."""
     try:
-        out = land_steps.gh(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", "--paginate", "--jq", ".check_runs[] | tojson")
+        out = board_api.gh_text(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", "--paginate", "--jq", ".check_runs[] | tojson")
         return None if out is None else [json.loads(line) for line in out.splitlines()]
     except ValueError:
         return None
@@ -529,6 +528,9 @@ def _release_refusal(repo: Path) -> str:
     """Why this checkout cannot move main, else "" with origin fetched."""
     if not local_config.is_maintainer() or not agent_loop.is_engine_repo(repo):
         return "Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo."
+    if gitfiles.sealed_repo(repo):  # a sealed folder hides the owner's sign-in from git, so the first push would fail after the rehearsal
+        home = land_steps.main_checkout(repo, own=True) or "the main checkout"
+        return f"Refused: {repo} is a linked worktree, which cannot push with the maintainer's sign-in, so nothing was done. Run it from the main checkout: {home}."
     if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
         return "Refused: git fetch origin failed, so staging and main are unknown."
     return ""
@@ -549,6 +551,11 @@ def _push(repo: Path, refspec: str) -> subprocess.CompletedProcess:
     """Push refspec from the main checkout REPO to origin, unsealed, which the push hook allows for a release. refspec names its commit or tag
     by sha, never HEAD, since repo's own HEAD (not the scratch worktree's) is what a bare "HEAD" would mean here (#3686)."""
     return gitfiles.run(repo, "push", "origin", refspec, env={**os.environ, "ALLOW_BRANCH_PUSH": "1"})
+
+
+def _why(pushed: subprocess.CompletedProcess) -> str:
+    """Git's own words for a refused push."""
+    return (pushed.stdout + pushed.stderr).strip()
 
 
 def promote(repo: Path) -> int:
@@ -608,25 +615,28 @@ def promote(repo: Path) -> int:
         if _push(repo, f"{old}:refs/tags/{archive}").returncode:
             print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
             archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
-            if _push(repo, f"{old}:refs/tags/{archive}").returncode:
-                print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
+            if (pushed := _push(repo, f"{old}:refs/tags/{archive}")).returncode:
+                print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.\n{_why(pushed)}")
                 return 1
         names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
         release = gitfiles.run(repo, "commit-tree", f"{head}^{{tree}}", "-p", old, "-m", f"Release {staging} {head[:8]}: {names}").stdout.strip()
-        if not release or _push(repo, f"{release}:refs/heads/{main}").returncode:
-            print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
+        pushed = _push(repo, f"{release}:refs/heads/{main}") if release else None
+        if not release or pushed.returncode:
+            print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again."
+                  + (f"\n{_why(pushed)}" if pushed else ""))
             return 1
         print(f"{main} gained one commit, {release[:8]}, with the files of {staging} at {head[:8]}, which carries {names}.")
         fix = f"Run `git merge -s ours origin/{main}` on {staging} and push it before the next promote."
-        if _push(repo, f"{head}:refs/tags/released/{staging}-{head[:8]}").returncode:
-            print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}")
+        if (pushed := _push(repo, f"{head}:refs/tags/released/{staging}-{head[:8]}")).returncode:
+            print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}\n{_why(pushed)}")
             return 1
         merged = gitfiles.run(wt, "merge", "-s", "ours", "--no-edit", "-m", f"Merge {main} into {staging} after the release", release)
         merged_sha = gitfiles.out(wt, "rev-parse", "HEAD").strip()
-        if merged.returncode or not merged_sha or _push(repo, f"{merged_sha}:refs/heads/{staging}").returncode:
-            print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}")
+        pushed = _push(repo, f"{merged_sha}:refs/heads/{staging}") if not merged.returncode and merged_sha else None
+        if not pushed or pushed.returncode:
+            print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}" + (f"\n{_why(pushed)}" if pushed else ""))
             return 1
-        unlabeled = [n for n in stories if land_steps.gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
+        unlabeled = [n for n in stories if board_api.gh_text(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
         if unlabeled:
             try:
                 for n in unlabeled:
@@ -673,7 +683,7 @@ def rollback(repo: Path) -> int:
             return 1
         pushed = _push(repo, f"{new}:refs/heads/{main}")
         if pushed.returncode:
-            print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{pushed.stdout}{pushed.stderr}".strip())
+            print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{_why(pushed)}")
             return 1
     staging = local_config.setting("engineBranch")
     print(f"{main} holds the content of {tag} again, in the new commit {new[:8]} on {bad[:8]}. Before the next promote, run "

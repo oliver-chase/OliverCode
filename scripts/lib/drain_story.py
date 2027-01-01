@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from lib import agent_loop, brief, drain_io, failure_log, figures, gitfiles, gh_budget, local_config, owner_queue, placement, run_scope, spend_record, standard
+from lib import agent_loop, drain_io, failure_log, figures, gitfiles, gh_budget, local_config, owner_queue, placement, run_scope, spend_record, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
 from lib.story_state import Story, move
+
+sys.path.insert(0, str(local_config.OC_ROOT / "skills" / "audit" / "scripts"))
+import audit  # noqa: E402
+import findings  # noqa: E402
 
 def is_audit(issue: dict) -> bool:
     """An audit story: its title starts with Audit and it names the audit skill."""
     return (issue.get("title") or "").lower().startswith("audit") and "audit skill" in (issue.get("body") or "").lower()
+
+
+def audit_gaps(led: dict, unread: dict) -> str:
+    """What an audit could not take, each with its reason: unread files, findings the record refused and ids no checker judged."""
+    rows = [f"- unread {f}: {why}" for f, why in unread.items()]
+    rows += [f"- unsaved finding: {i['reason']}. Kept whole in the record: {i['finding']}" for i in led.get("unsaved", [])]
+    rows += [f"- unjudged {f['id']}: no checker gave it a verdict" for f in led["findings"] if not f.get("verdict")]
+    return "\n".join(["Audit gaps:", *rows]) if rows else ""
 
 
 IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts
@@ -294,20 +307,37 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         worktree = io.worktree(n)
     except RuntimeError as exc:
         return io.keep_open(n, "environment", "none", f"Drain blocked: the worktree was not created: {exc}"), 0
-    if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
+    if is_audit(issue):  # the one audit command runs every step, and the report comes from its record
+        session = f"story-{n}"
         try:
-            texts, unread = io.read_waves(worktree)
-        except RuntimeError as exc:
-            return io.keep_open(n, "environment", "none", f"Drain blocked: the audit batches could not be listed: {exc}"), 0
-        findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
-        if any(texts) or unread or n not in findings:
-            note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:brief.EXCERPT_CHARS]
-            note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
-            if unread:
-                io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
-                note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
-            findings[n] = note
-        note = findings[n]
+            path = findings.ledger_path(str(worktree))
+            led = findings.load(path) if path.exists() else {}
+            unread = {}
+            audit.limit.clear()
+            if not (led and "report" in led["steps"] and led["coordinator"] == session and issue.get("state_reason") != "reopened"):  # a finished report whose record did not land is not read again
+                path, led, unread = audit.run(str(worktree), session, story=n, stop=lambda: at_cap(state) or ("the end time was reached" if past_end(io, state) else ""),
+                                              everything="--pending --all" in (issue.get("body") or ""))
+                audit.file_findings(str(worktree), str(path), session, n)
+                led = findings.load(path)
+            gaps = audit_gaps(led, unread)
+            left = [s for s in audit.route_steps(led["route"]) if s not in led["steps"] and s != "report"]
+            if audit.limit:
+                return usage_stop(io, n, state, {**audit.limit, "reason": f"{agent_loop.USAGE_LIMIT_REASON}, so the audit stopped. Missing: {', '.join(left) or 'none'}\n\n{gaps}".strip()}), 0
+            if left:
+                why = "the spending cap was reached" if at_cap(state) else "the end time was reached" if past_end(io, state) else "no reader could finish"
+                return io.keep_open(n, "end-or-cap", "none", f"Drain stopped: the audit did not run every step, because {why}. Missing: {', '.join(left)}. Run the story again.\n\n{gaps}".strip()), 0
+            report, unfinished = findings.report_full(led, session, str(worktree), unattended=True)
+            if not unfinished:
+                if "report" not in led["steps"]:
+                    findings._record_step(led, session, "report")
+                    findings.save(path, led)
+                audit.close(session)
+        except (audit.Refused, findings.Refused) as exc:
+            if audit.limit:
+                return usage_stop(io, n, state, {**audit.limit, "reason": f"{agent_loop.USAGE_LIMIT_REASON}, so the audit stopped: {exc}"}), 0
+            return io.keep_open(n, "environment", "none", f"Drain blocked: the audit could not finish: {exc}"), 0
+        io.comment(n, f"{audit.steps_line(led['steps'], led['route'])}\n\n{report}" + (f"\n\n{gaps}" if gaps else ""))
+        note = "The runner ran every audit step and posted the report on the story. Commit docs/AUDITED.txt by path and nothing else, and reply with a line starting `Run output:`."
     fix = state.get("fix", {}).pop(n, "")  # the drain's brief for a stopped story's one retry, which the builder's round starts from
     asked, turn_stops = False, 0
     tries, fixed, note = 0, bool(fix), "\n\n".join(t for t in (fix, note) if t)  # one restart, and only after a crash or a timeout, and one fix round after a refusal

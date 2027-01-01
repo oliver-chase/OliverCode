@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from lib import cmd_status, failure_log, figures, gh_budget, local_config, saved_state, status_rows, usage_sessions
@@ -21,7 +21,7 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
     out = gh_budget.run(["api", "-X", "GET", "search/issues", "--jq", ".total_count", "-f", f"q={q}"])
     return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
 def _utc_range(first: float) -> str:
-    stamps = [datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamps = [failure_log.stamp(at)
               for at in (first, first + 86399)]
     return f"{stamps[0]}..{stamps[1]}"
 def _window(day: str) -> tuple[float, float]:
@@ -126,7 +126,7 @@ def day_lines(record: dict | None) -> list[str]:
 def today_line(now: float, rows: list[dict]) -> str:
     """'Today: drain $X, chats $Y, total $Z (API-price dollars).' The drain is the run log's rounds in ROWS since local midnight, the chats the transcripts'
     replies since then. Chats read partial when a transcript cannot be read or the pass runs out of time."""
-    start = datetime.strptime(figures.day(now), "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
+    start = _window(figures.day(now))[0]
     drain = figures.row_cost([r for r in rows if figures.epoch(r.get("at")) >= start])
     state, partial = usage_sessions.day_spend({}, start, 30)  # shortcut: one pass over the day's transcripts within 30 seconds, else chats read partial; upgrade with a saved reading if busy days read partial
     chats = sum(state["sessions"].values())
@@ -161,8 +161,7 @@ def command_report(argv: list[str]) -> int:
     saved = saved_state.read(path())
     lines = ["# Daily report figures", "", today_line(now, failure_log.run_log_rows())]
     for day in wanted:
-        day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
-        day_end = day_start + 86400
+        day_start, day_end = _window(day)
         should_recompute = (day not in saved or
                            any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")) or
                            saved[day].get("saved_at", 0) < day_end)

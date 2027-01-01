@@ -17,8 +17,8 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns, standard
-from lib import gh_budget, intake, limits, run_lock, run_scope, spend_record, storage
+from lib import agent_loop, backlog_setup, claims, cli, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns, standard
+from lib import gh_budget, intake, limits, local_config, run_lock, run_scope, spend_record, storage
 from lib.drain_io import NO_AREA, REFUSED, START_GAP, Io, resolve_repo, skip_reason
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
                              limit_stop, past_end, put_back, restart_hold, stops_out, work_story)
@@ -40,7 +40,6 @@ END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end
 OWNER_STOPPED = "The owner stopped the run."  # in the run-end row's reason too
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
-SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap, and a heads down run's when none is named
 SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 
 
@@ -647,8 +646,21 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
 
 
 def slug_of(repo: Path) -> str:
+    """The repo whose issues are read: a fork inherits upstream's config file, so the origin remote names it (#754, #1012)."""
     cfg = backlog_config(repo)
-    return cmd_dispatch.origin_slug(repo, f"{cfg['repoOwner']}/{cfg['repoName']}")  # a fork reads its own origin
+    slug = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    origin = backlog_setup.origin_owner_name(repo)
+    if origin and f"{origin[0]}/{origin[1]}".lower() != slug.lower():
+        return f"{origin[0]}/{origin[1]}"
+    return slug
+
+
+def is_engine(repo) -> bool:
+    """True when the runner must refuse `repo`: any OliverCode checkout, unless this machine's settings name an engineBranch (#1278, #1293)."""
+    return not local_config.is_maintainer() and agent_loop.is_engine_repo(repo)
+
+
+ENGINE_REFUSAL = "Refused: this is the OliverCode engine repository. Engine changes are the owner's and land on staging."
 
 
 def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None = None) -> int:
@@ -722,8 +734,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     if repo is None:
         print(f"Refused: {name} is not a repo with docs/backlog-config.json.")
         return 1
-    if cmd_dispatch.is_engine(repo):
-        print(cmd_dispatch.ENGINE_REFUSAL)
+    if is_engine(repo):
+        print(ENGINE_REFUSAL)
         return 1
     by_run = os.environ.get(END_ENV) == str(cmd_headsdown.end_path())  # the heads down run started this drain
     config = repo / BACKLOG_CONFIG
@@ -757,7 +769,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     carried = json.loads(os.environ.pop(SPEND_ENV, "{}"))
     if not by_run:
         state["spend"] = {"repos": [{"slug": slug}], "start": carried.get("start", time.time()), "spent": 0.0, "partial": False,
-                          "cap": options.get("cap", SPEND_CAP)}
+                          "cap": options.get("cap", cli.SPEND_CAP)}
         state["counted"] = set()
         spend_record.read_spend(state["spend"], state["counted"])
         state["spend"]["spent"] = max(state["spend"]["spent"], carried.get("spent", 0.0))  # a row the run log rolled away stays counted

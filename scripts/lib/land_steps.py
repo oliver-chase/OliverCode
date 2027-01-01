@@ -27,17 +27,16 @@ def other_code(paths) -> bool:
     return any(not p.endswith((".py", ".sh", ".md")) for p in paths if p)
 
 
-def changed_other_code(wt: Path, base: str) -> bool:
-    """Whether the story's diff from `base` holds a file the short run cannot judge."""
-    return other_code(gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0"))
+def diff_paths(wt: Path, base: str) -> list[str]:
+    """The files a diff from `base` to HEAD changes."""
+    return [p for p in gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0") if p]
 
 
-def validate_tests(wt: Path, base: str) -> list[str]:
-    """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
+def validate_tests(wt: Path, changed: list[str]) -> list[str]:
+    """The test files validation runs alone for a story: the tests/test_*.py files among `changed`, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
     if agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
         return []
-    changed = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0")[:-1]
     names = {Path(p).stem for p in changed if p.endswith(".py")}
     found = []
     for test in sorted(Path(wt, "tests").glob("test_*.py")):
@@ -101,7 +100,7 @@ def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
 
 def add_worktree(repo: Path, wt: Path, n: str, base: str = "") -> list[str]:
     """`olivercode worktree add N`: create story/N from base, then prepare it. Returns what failed, empty when it is ready to commit."""
-    base = base or f"origin/{agent_loop.default_branch(repo)}"
+    base = base or f"origin/{gitfiles.default_branch(repo)}"
     wt.parent.mkdir(parents=True, exist_ok=True)
     made = gitfiles.run(repo, "worktree", "add", str(wt), "-b", f"story/{n}", base)
     if made.returncode:
@@ -166,7 +165,7 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
 def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per story and a conflict a merge commit resolved stays resolved through the rebase.
     Its message keeps the first non-merge commit's subject ending in (#N), the form placement's landing_sha reads, and passes over saved partial work so a finished branch never reads as unfinished; returns False when the squash failed."""
-    upstream = f"origin/{agent_loop.default_branch(wt)}"
+    upstream = f"origin/{gitfiles.default_branch(wt)}"
     log_out = gitfiles.run(wt, "log", "--reverse", "--format=%p%x1f%s%x1f%b%x1e", f"{upstream}..HEAD").stdout
     commits = [r.strip("\n").split("\x1f") for r in log_out.split("\x1e") if r.strip()]
     if not commits or len(commits) == 1 and commits[0][1].endswith(f"(#{story})"):
@@ -199,19 +198,10 @@ def story_slug(wt: Path) -> str:
         return ""
 
 
-def gh(*args: str) -> str | None:
-    """The output of one `gh api` REST call, which spends no GraphQL points. None when it fails. A write is recorded, never refused."""
-    try:
-        done = board_api.gh_api(list(args))
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
 def story_body(wt: Path, story: str) -> str | None:
     """The story's body, or None when it cannot be read."""
     slug = story_slug(wt)
-    return gh(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
+    return board_api.gh_text(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
 
 
 ASSET = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}  # a binary font or raster image needs no Creates line; an svg is text and does
@@ -272,7 +262,7 @@ def grew(wt: Path, base: str, title: str, body: str) -> str:
 def stack(items: list[tuple[Path, str]]) -> bool:
     """Stack the commits of several finished stories on the landing branch in a scratch worktree, run the repo's quick validation once, and record that pass for the tree after each story so each story's own land validates nothing again; a story whose commits conflict with the stack lands alone, and nothing is recorded when the stack fails.
     shortcut: a pass is recorded for each intermediate tree without running it, since the tip's pass covers them; upgrade when the landing branch must pass at every commit."""
-    main, base = main_checkout(items[0][0]), agent_loop.default_branch(items[0][0])
+    main, base = main_checkout(items[0][0]), gitfiles.default_branch(items[0][0])
     if not main:
         return False
     with tempfile.TemporaryDirectory(prefix="land-stack-") as tmp:

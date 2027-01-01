@@ -27,7 +27,7 @@ from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (COMPACT_BUFFER, AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, wanted_window, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
-from lib.health_checks import _check_install_settings, main_checkout_exists, role_line
+from lib.health_checks import main_checkout_exists, role_line
 from lib import launcher as _launcher
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
@@ -183,7 +183,7 @@ def shipped_features(oc_root: Path) -> dict[str, dict[str, str]]:
     for cmd, desc in COMMANDS:
         commands.setdefault(cmd.split()[1], first_sentence(desc))
     return {"commands": commands, "skills": dict(cmd_guide.skill_triggers(oc_root)),
-            "modes": {name: line for name, line in cmd_guide.MODE_LINES.items()}}
+            "modes": dict(cmd_guide.MODE_LINES)}
 
 
 def new_features(claude_dir: Path, shipped: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
@@ -770,7 +770,6 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
             failed.append("config")
     _work_folder()
     print(f"  [INFO] {role_line()}")
-    _check_install_settings()
     expected = {k: oc_root / rel for k, rel in {**launchd.RULE_LINKS, **launchd.AGENT_LINKS}.items()}
     expected.update({f"skills/{name}": source for name, source in wanted.items()})
     written = {k: os.readlink(claude_dir / k) for k, src in expected.items()

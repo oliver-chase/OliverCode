@@ -5,7 +5,7 @@ from unittest import mock
 
 import _support  # noqa: F401  (puts scripts/ on the path)
 from lib import open_issues, outsiders  # noqa: E402
-from log_action import gh_budget  # noqa: E402  the module the one gh runner reads its hold from
+from lib import gh_budget  # noqa: E402  the module the one gh runner reads its hold from
 
 
 def issue(n, title="T", body="", labels=()):

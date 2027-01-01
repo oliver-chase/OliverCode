@@ -4,19 +4,23 @@
 Usage:
     fleet_check.py [repo]   # the voice scan of every tracked markdown file
 
-Each line of output is a voice finding as `file:line`, or the voice status line.
+Output is the `== Voice` heading, each voice finding as `file:line: kind`, then the `voice:` status line, or `voice: skipped` when no
+voice file is configured. A repo archived on GitHub prints the one skip line `repo_state.skip_line` gives instead and exits 0.
 Exit status is 1 when anything is flagged. It edits nothing.
 Tests: python3 -m unittest test_fleet_check   (from this scripts/ folder)
 """
 
 import argparse
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from _fleet import load_local, read, tracked
+from _fleet import read, tracked
+try:
+    from lib import repo_state
+    from lib.local_config import OC_ROOT, voice_file
+except ImportError:  # a copied skill has no lib: it asks only for ~/.claude/VOICE.md and checks no archive
+    OC_ROOT = voice_file = repo_state = None
 
 CONTRAST = re.compile(
     r"\b(?:not\b[^.\n]{1,60}?,?\s*\bbut\b|rather than\b|instead of\b|less\b[^.\n]{1,40}?,\s*more\b|it is not about\b)"
@@ -40,12 +44,11 @@ def names_the_repo(text, repo, stripped):
 
 
 def voice_configured(repo):
-    """True when the repo ships docs/VOICE.md, or the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md."""
+    """True when the repo ships docs/VOICE.md, or the user has a voice file: the owner's own (OLIVERCODE_VOICE_FILE or `voiceFile`), or ~/.claude/VOICE.md."""
     if (Path(repo) / "docs" / "VOICE.md").is_file():
         return True
-    for named in (os.environ.get("OLIVERCODE_VOICE_FILE"), load_local().get("voiceFile")):
-        if named and Path(named).expanduser().is_file():
-            return True
+    if voice_file and voice_file() != OC_ROOT / "docs" / "VOICE.md":  # voice_file falls back to the shipped file when the owner's file is missing
+        return True
     return (Path.home() / ".claude" / "VOICE.md").is_file()
 
 
@@ -81,19 +84,9 @@ def main(argv=None):
     parser.add_argument("repo", nargs="?", default=".")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
-    # "archived" when GitHub says the repo is. It runs OliverCode's scripts/lib/repo_state.py when this skill sits in a
-    # checkout of it; a copy elsewhere has no lookup and skips nothing.
-    script = Path(__file__).resolve().parents[3] / "scripts" / "lib" / "repo_state.py"
-    state = None
-    if script.is_file():
-        try:
-            done = subprocess.run([sys.executable, str(script), str(repo)], capture_output=True, text=True, timeout=60)
-            last = done.stdout.strip().splitlines()[-1:] or [""]
-            state = last[0] if done.returncode == 0 and last[0] == "archived" else None
-        except (OSError, subprocess.SubprocessError):
-            state = None
+    state = repo_state.archived(repo) if repo_state else None
     if state:
-        print(f"skip {repo.name}: {state} on GitHub")
+        print(repo_state.skip_line(repo.name, state))
         return 0
     files = tracked(repo)
 

@@ -1,5 +1,4 @@
 """Test the story format checker against saved bodies. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import io
@@ -97,6 +96,8 @@ class CheckBody(unittest.TestCase):
                                               ["Named check `git grep -c` does not run"]),
             "a count check with no stated value": (FULL.replace("Then no message is sent", "Then `grep -c old docs/RULES.md` lower than 98 by the number removed"),
                                                    {"new": True}, ["Count check `grep -c old docs/RULES.md` has no fixed answer"]),
+            "a search with no stated result": (FULL.replace("Then no message is sent", "Then `grep old docs/RULES.md` shows it is gone"), {"new": True},
+                                               ["Count check `grep old docs/RULES.md` has no fixed answer"]),
             "a long analysis in a then line": (FULL.replace("Then no message is sent", "Then overlap.py lists no pair"), {"new": True},
                                                ["Long analysis in a Change, When or Then line"]),
             "a change that edits overlap.py passes": (FULL + "Change: edit skills/audit/scripts/overlap.py::main, one fix\n", {"new": True}, []),

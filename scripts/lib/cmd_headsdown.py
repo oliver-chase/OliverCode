@@ -19,7 +19,7 @@ from lib import cli
 if __name__ == "__main__":
     cli.use_newer_python(["-m", "lib.cmd_headsdown", *sys.argv[1:]], required=True)  # before the imports below, which fail on an old Python
 
-from lib import (agent_loop, cmd_dispatch, cmd_drain, cmd_status, drain_io,
+from lib import (agent_loop, cmd_drain, cmd_status, drain_io,
                  failure_log, figures, gh_budget, intake, local_config, maintain, owner_queue, run_lock, saved_state,
                  settle_groom, settle_stopped, spend_record)  # noqa: E402
 from lib import cmd_repo  # noqa: E402
@@ -113,12 +113,6 @@ def reopen_repo(repo: dict) -> None:
         print(f"{repo['slug']} is open again.")
 
 
-def adopt_cap(record: dict) -> None:
-    """`take_written` under the record lock, so a `start` or `cap_change` is whole or not yet written."""
-    with failure_log.locked(record_path()):
-        take_written(record)
-
-
 def reap(now: float, io=None) -> dict:
     """The newest run's record. A run whose process is gone, with no drain of its repos live, has died: it is ended here as DIED, each claim its drains
     left is released (each retried when GitHub refuses it), and the report says what is left to the timeout."""
@@ -151,9 +145,13 @@ def _stamp(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).isoformat()
 
 
+def _board(repo: dict):
+    return cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+
+
 def _to_ready(repo: dict, numbers: list[int]) -> None:
     """Set each story of the repo's board to Ready and send the writes, so the drain that reads the board next sees them."""
-    board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+    board = _board(repo)
     for n in numbers:
         board.set_card(n, {"status": "Ready"})
     board.send_cards()
@@ -180,9 +178,9 @@ class Io:
         scope: dict[str, dict] = {}
         for name in repos:
             repo = drain_io.resolve_repo(name)
-            if repo is None or cmd_dispatch.is_engine(repo):
+            if repo is None or cmd_drain.is_engine(repo):
                 print(f"Refused: {name} is not a repo with docs/backlog-config.json."
-                      if repo is None else cmd_dispatch.ENGINE_REFUSAL)
+                      if repo is None else cmd_drain.ENGINE_REFUSAL)
                 return None
             slug = cmd_drain.slug_of(repo)
             scope.setdefault(slug, {"name": repo.name, "path": str(repo), "slug": slug,
@@ -193,7 +191,7 @@ class Io:
     def settle(self, record: dict, repo: dict, may_review) -> list[int]:
         """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready. A fault in it never ends the run."""
         try:
-            return settle_stopped.settle(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
+            return settle_stopped.settle(record, repo, _board(repo), may_review)
         except Exception as exc:  # noqa: BLE001 -- the other repos' work goes on, and the log says why
             print(f"The stopped stories of {repo['slug']} were not judged: {type(exc).__name__}: {exc}", file=sys.stderr)
             return []
@@ -201,7 +199,7 @@ class Io:
     def groom(self, repo: dict) -> None:
         """File the repo's stages before the run's first drain. A fault in it never ends the run."""
         try:
-            settle_groom.groom(repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"))
+            settle_groom.groom(repo, _board(repo))
         except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
             print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
 
@@ -209,7 +207,7 @@ class Io:
         """Comment on story n that the run holds it, with why. True once it is posted or queued."""
         text = (f"A heads down run holds this story: its question has no recommendation. {why}. "
                 "The run leaves the story as it is.")
-        return cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").comment(n, text)
+        return _board(repo).comment(n, text)
 
     def relaunch(self, repo: dict, numbers: list[int]) -> None:
         """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board."""
@@ -219,7 +217,7 @@ class Io:
 
     def send_cards(self, repo: dict) -> bool:
         """Send the board writes queued so far, so the read a drain or the run makes next shows them. False while any of the repo's project stay queued."""
-        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        board = _board(repo)
         board.send_cards()
         project = drain_io.backlog_config(board.repo).get("projectId")
         return not drain_io.batch_project.with_queue(lambda q: (any(item["cfg"].get("projectId") == project for item in q), q))
@@ -336,12 +334,12 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             running["stopped"] = sorted(set(running.get("stopped", [])) - set(scope))
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
-            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--ask", not autonomous), ("--no-cap", no_cap)) if value]
+            ignored = [flag for flag, value in (("--hours", hours), ("--goal", goal), ("--ask", not autonomous), ("--no-cap", no_cap)) if value]
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
         if cap is None and not no_cap:  # every run holds the default cap unless the owner asks for none
-            cap = cmd_drain.SPEND_CAP
+            cap = cli.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
@@ -420,7 +418,8 @@ def cap_change(amount: float, io=None) -> int:
 def check_end(io, record: dict, counted: set) -> None:
     """Read the spend, then note why the run is ending once the cap, a stop or the time is met; the first reason stays, and at the cap each drain's end time is set to now.
     Each look also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
-    adopt_cap(record)
+    with failure_log.locked(record_path()):  # a `start` or `cap_change` is whole or not yet written
+        take_written(record)
     answer_own(io, record)
     read_spend(record, counted)
     if not record["cap_reached"] and record["cap"] and record["spent"] >= record["cap"]:
@@ -777,10 +776,10 @@ def tell_drought(io, record: dict, drains: dict) -> None:
     if landed != seen.get("count"):
         seen = record["landing"] = {"count": landed, "at": now}
     waiting = any(repo["state"] in ("running", "waiting") for repo in record["repos"])
-    if waiting and now - max(seen["at"], seen.get("told", 0)) >= cmd_status.DROUGHT:
+    if waiting and now - max(seen["at"], seen.get("told", 0)) >= drain_io.DROUGHT:
         seen["told"] = now
         cause = io.low_cause() or ("every builder is busy" if drains else "no cause found")
-        io.notify(f"No story has landed for {cmd_status.DROUGHT // 60} minutes while Ready stories wait. Cause: {cause}. Busiest: {io.busiest() or 'unknown'}.")
+        io.notify(f"No story has landed for {drain_io.DROUGHT // 60} minutes while Ready stories wait. Cause: {cause}. Busiest: {io.busiest() or 'unknown'}.")
 
 
 def run(io=None) -> int:

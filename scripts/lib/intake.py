@@ -1,22 +1,20 @@
 """What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
-repeated-blocker report and the issues filed over REST. Standard library only."""
+repeated-blocker report and the issues filed over REST. Uses the lib helpers for the log, budget, board and config."""
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import json
 import os
 import re
-import sys
+import time
 from pathlib import Path
 
 from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, status_rows
 from lib.board_api import epic_of, file_story
+from lib.claims import own_people
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT, backlog_config
-
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
 
 SECURITY = re.compile(r"secret|credential|leak|vulnerab|security|data loss|lose data|lost data", re.I)
@@ -63,7 +61,7 @@ def guard_exists(gate: str) -> bool:
 def repeated_blockers(repeats=None) -> list[str]:
     """One report line for each blocker the failure log holds 3 or more times, from a guard the tree still has, whose latest block is under 24 hours old. It files and edits nothing."""
     repeats = failure_log.repeated() if repeats is None else repeats
-    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")  # stamps of one format compare as text
+    cutoff = failure_log.stamp(time.time() - 86400)  # stamps of one format compare as text
     return [f"{gate}: {reason}"[:100] + f" blocked {len(times)} times, latest {times[-1]}"
             for (gate, reason), times in sorted(repeats.items()) if guard_exists(gate) and times[-1] >= cutoff]
 
@@ -215,7 +213,7 @@ def related_to(body, stories):
 def landing(root):
     """(branch, ref, note): the branch stories land on (default_branch), the ref the Files area check reads for it and a note when that copy may be old.
     One fetch of the branch runs first, so a file origin gained since the last fetch is seen; the ref is origin's copy, else the local branch, else None, and the fetch never prompts, since a prompt would hang a filing."""
-    branch = agent_loop.default_branch(root)
+    branch = gitfiles.default_branch(root)
     fetched = gitfiles.run(root, "fetch", "--quiet", "origin", branch, timeout=60,
                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0
     origin = f"origin/{branch}"
@@ -318,7 +316,7 @@ def api_json(gh, path: str) -> dict:
         return {}
 
 
-def failed_ci_run(slug: str, gh, branch: str = "staging", runs: int = 1) -> dict:
+def failed_ci_run(slug: str, gh, branch: str, runs: int = 1) -> dict:
     """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}; a failed read is {} too, and a pull request's or scheduled run is skipped, since an outsider can start one under the same branch name and a timer job's result says nothing about the code.
     shortcut: only the 20 newest runs are read, so 20 newer pull request or scheduled runs read as not failed, page further when that is seen."""
     listed = api_json(gh, f"repos/{slug}/actions/runs?branch={branch}&status=completed&per_page=20").get("workflow_runs") or []
@@ -344,7 +342,6 @@ def public_text(text: str, limit: int) -> str:
 
 def covering_base(line: str, issues: list[dict]) -> list[int]:
     """The open stories by the repo's own people that carry a failing base's LINE, or the mark of the story filed for it."""
-    from log_action import own_people  # noqa: PLC0415
     mark = signature("base", line)
     return [i["number"] for i in issues if own_people(i) and any(found in f"{i.get('title')}\n{i.get('body')}" for found in (line, mark))]
 

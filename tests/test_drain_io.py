@@ -1,4 +1,4 @@
-"""drain_io: the drain's IO, the runner's writes and the current base. Every effect is injected."""
+"""drain_io: the drain's IO, the runner's writes and the current base, with each effect injected or run in a scratch repo."""
 
 import contextlib
 import json
@@ -14,9 +14,8 @@ from unittest import mock
 
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, unseal_git, write_files
 
-from lib import agent_loop, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, model, owner_queue, run_lock, storage  # noqa: E402
+from lib import agent_loop, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
 from lib import story_state  # noqa: E402
-from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 @contextlib.contextmanager
@@ -839,7 +838,7 @@ class RunnerWrites(unittest.TestCase):
         with queued_stories():
             self.io.claim(7)
         self.assertEqual(1, len(recorded_writes(self.home)))
-        self.io.refresh_claims(now=time.time() + drain_io.log_action.CLAIM_HOURS * 3600)
+        self.io.refresh_claims(now=time.time() + drain_io.claims.CLAIM_HOURS * 3600)
         self.assertEqual(2, len(recorded_writes(self.home)))
         io = self.io
 
@@ -1250,9 +1249,18 @@ class NotTheStorysFailure(DrainStubs):
         said = "The failing output names no repo file, so a reader names #9's Files area.\n"
         self.assertEqual((9, said), (number, out.split("Filed #9 to fix the failing base.\n")[1]))
         self.assertNotIn("Files area:", bare)
-        sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
-        from check_story_format import check_body
-        self.assertEqual([], check_body(body, files=False, fit=True, new=True))
+        with mock.patch.object(sys, "path", [str(REPO_ROOT / "skills" / "backlog" / "scripts"), *sys.path]):
+            from check_story_format import check_body
+            self.assertEqual([], check_body(body, files=False, fit=True, new=True))
+            (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "errorEpic": 3}))
+            with mock.patch.object(drain_io.board_api, "file_story", return_value=9) as filed, mock.patch.object(self.io, "comment"), mock.patch.object(self.io, "send_cards"):
+                self.io.file_remainder(4, "Edit CLAUDE.md to say x.")
+            self.assertEqual([], check_body(filed.call_args.args[3], files=False, fit=True, new=True))  # #3792: the blocked-part story too
+            queued = []
+            with mock.patch.object(drain_io.batch_project, "with_queue", lambda change: queued.extend(change([])[1])), mock.patch("sys.stderr") as err:
+                number = drain_io.board_api.file_story("o/r", self.repo, "t", "b", lambda args: subprocess.CompletedProcess(args, 0, '{"number": 8}', ""))
+            self.assertEqual((8, "Backlog"), (number, queued[0]["issues"][0]["fields"]["status"]))  # a faulty body is filed on Backlog with a line
+            self.assertIn("Left out line", "".join(c.args[0] for c in err.write.call_args_list))
         for carried in (issue(4, body), issue(4, f"seen: {BROKEN}")):
             self.assertEqual((None, "", [], []), self.filing(BROKEN, "", [carried]))
             self.assertEqual({4: BROKEN}, self.io.fixes)
@@ -1630,11 +1638,6 @@ class DroughtLine(DrainStubs):
     def test_it_names_the_failing_staging_that_leaves_only_p0_stories_building(self):
         out = self.beat(base_red="FAIL: tests/test_x.py::test_y")
         self.assertEqual(self.line("staging fails validation: FAIL: tests/test_x.py::test_y"), out)
-
-    def real_io(self):
-        repo = temp_dir(self)
-        scratch_repo(repo, branch="main")
-        return drain_io.Io(repo, "o/r", runner=reads([])), repo
 
     def test_it_names_a_builder_held_by_another_repos_run(self):
         out = self.beat(slot_since=time.monotonic(), slot_who="o/other")

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
+from _support import REPO_ROOT, fake_health, health_results, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 import check_story_format
 from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
@@ -311,19 +311,6 @@ class TestWaiting(Base):
         self.day(7200)
         self.assertEqual([], self.lines())
 
-class TestTemporary(Base):
-    def test_a_saved_record_is_named_with_its_undo_and_a_fixing_run_drops_the_key(self):
-        path = self.home / "local.json"
-        path.write_text(json.dumps({"timeZone": "UTC", "temporary": [{"change": "pin", "undo": "unpin it", "until": "o/r#7"}]}))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}):
-            [problem] = maintain.check_temporary(False)
-            self.assertIn("`unpin it`", problem.text)
-            self.assertIn("temporary", json.loads(path.read_text()))
-            [problem] = maintain.check_temporary(True)
-            self.assertTrue(problem.fixed)
-            self.assertEqual({"timeZone": "UTC"}, json.loads(path.read_text()))
-            self.assertEqual([], maintain.check_temporary(True))
-
 
 class TestWorktrees(Base):
     def make(self):
@@ -466,7 +453,7 @@ class TestBranches(Base):
             self.assertIn("2 merged local branch", maintain.check_branches(self.cfg, False)[0].text)  # old is merged into the engine branch
         git(repo, "branch", "engine", "old")  # the default branch is merged and not checked out, so it stays
         with mock.patch.object(placement, "_default_ref", return_value="origin/engine"), \
-                mock.patch.object(maintain.agent_loop, "default_branch", return_value="engine"):
+                mock.patch("lib.gitfiles.default_branch", return_value="engine"):
             maintain.check_branches(self.cfg, True)
         self.assertIn("engine", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
@@ -946,7 +933,9 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual("standards, newer\n", (self.mine / "QUALITY_BASELINE.md").read_text())
         self.assertEqual("print('docs')\n", (self.mine / "scripts" / "docs_check.py").read_text())
         self.assertEqual("A  notes.txt\n", git(self.mine, "status", "--porcelain").stdout)
-        self.assertEqual({"validation"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
+        # the scratch OliverCode holds no scanner, so its warning is the scan not run, which repairs nothing
+        gaps = [g for g in health_standards.file_gaps(self.mine, self.oc) if g.requirement != "needs-olivercode"]
+        self.assertEqual({"validation"}, {gap.requirement for gap in gaps})
         self.assertIn("citing #42", text)
 
     def test_a_refused_commit_puts_the_files_back_and_says_why(self):
@@ -1297,6 +1286,14 @@ class TestStateFolder(Base):
         kept = path.read_text()
         self.assertEqual([], maintain_state.cap_work_state(True, self.home))
         self.assertEqual(kept, path.read_text())
+        old, new = path.parent / "archive" / "current_state-2020-01-01.md", path.parent / "archive" / "current_state-2020-01-02.md"
+        old.write_text("a")
+        new.write_text("b")
+        os.utime(old, (time.time() - 31 * 86400,) * 2)
+        maintain_state.cap_work_state(False, self.home)
+        self.assertTrue(old.exists())
+        maintain_state.cap_work_state(True, self.home)
+        self.assertEqual((False, True), (old.exists(), new.exists()))
 
     def test_the_daily_run_caps_the_work_state_file_in_the_olivercode_checkout(self):
         path = self.home / maintain_state.MEMORY_DIR / "state" / "current_state.md"
@@ -1349,11 +1346,10 @@ class TestStateFolder(Base):
             self.assertIsInstance(maintain_state.check_state(False, self.home, self.LIMITS), list)
 
 
-    def test_output_of_a_removed_job_is_removed_and_a_retired_name_is_not_named(self):
+    def test_output_of_a_removed_job_is_removed(self):
         dead = self.home / "idle-sessions.out"
-        retired = [self.home / name for name in ("burndown.json", "work-map-state.json", "city.html", "city-github.json")]
         live = self.home / "maintain.out"
-        for path in [dead, *retired, live]:
+        for path in [dead, live]:
             path.write_text("x")
         self.assertFalse(maintain_state.check_state(False, self.home, self.LIMITS)[0].fixed)
         self.assertTrue(dead.exists())
@@ -1361,7 +1357,7 @@ class TestStateFolder(Base):
         self.assertIn("output file(s)", found[0].text)
         self.assertTrue(found[0].fixed)
         self.assertFalse(dead.exists())
-        self.assertTrue(all(p.exists() for p in [*retired, live]))  # no retired name is named or removed
+        self.assertTrue(live.exists())
 
     def test_old_markers_and_dead_files_are_named_by_a_check_and_removed_and_counted_by_fix(self):
         old = self.home / "owner-shown-400"  # a root-level marker that an old install may hold
@@ -1369,8 +1365,7 @@ class TestStateFolder(Base):
         old.write_text("x")
         digest.write_text("x")
         (self.home / "marks").mkdir()
-        retired = [self.home / name for name in ("hook-fires", "long-thread-s1", "validate-runs.jsonl", "validate-timings.json")]  # no code writes these now
-        kept = [*retired, self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
+        kept = [self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
         for path in kept:
             path.write_text("x")
         found = maintain_state.check_state(False, self.home, self.LIMITS)

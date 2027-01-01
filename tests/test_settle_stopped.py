@@ -180,8 +180,6 @@ class TestRewrite(SettleStoppedCase):
                 for part in ("failed validation the same way", "No build can know the name.", "its file name"):
                     self.assertIn(part, said)
 
-
-
     def test_a_rewrite_that_loosens_a_gate_is_refused_by_code_and_the_comment_says_why(self):
         def put(old, new):
             self.assertIn(old, NEW_BODY)
@@ -229,10 +227,6 @@ class TestRewrite(SettleStoppedCase):
         for added in ("release", "permission", "spending", "deleting", "public change", "account change", "write outside the repos in scope"):
             self.assertIn(added, settle_stopped.CHECK_BRIEF)
 
-
-
-
-
     def test_both_calls_are_logged_toward_the_storys_spend_and_its_limit_stops_the_second(self):
         self.addCleanup(agent_loop.SPEND.pop, "story-1", None)
         for cost, calls in ((0.5, 2), (agent_loop.BACKSTOP, 1)):
@@ -245,8 +239,6 @@ class TestRewrite(SettleStoppedCase):
                 settle_stopped.settle(self.record, self.repo, io, lambda: True, review=functools.partial(agent_loop.review, run=run), say=self.said.append)
                 self.assertEqual((calls, calls - 1), (len(run.prompts), len(io.writes)))
                 self.assertEqual(cost + 0.25 * (calls - 1), agent_loop.logged_spend("story-1", "o/r"))
-
-
 
     def test_a_body_github_refuses_moves_no_card_and_the_story_says_so(self):
         io = RewriteIo()
@@ -375,9 +367,10 @@ class TestRewrite(SettleStoppedCase):
         self.assertEqual((False, True), ("Repos in scope" in task, "Repos in scope" in tail))
 
 
-
 BIG = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n",
                        "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50)))
+
+
 class TestStalls(unittest.TestCase):
     def test_a_stop_adds_progress_by_a_new_commit_file_or_cause_and_a_first_stop_counts(self):
         row = lambda **k: {"code": "end-or-cap", "reason": "a", "head": "h", "files": ["f"], **k}  # noqa: E731
@@ -489,7 +482,7 @@ class TestGoalCheck(SettleStoppedCase):
     def setUp(self):
         super().setUp()
         mock.patch.object(settle_stopped, "landed_subjects", return_value=["Fix the P1 crash (#5)"]).start()
-        mock.patch.object(agent_loop, "default_branch", return_value="main").start()
+        mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main").start()
         self.git = mock.patch.object(settle_stopped, "gitfiles").start()
         self.git.run.return_value = subprocess.CompletedProcess([], 0, "", "")
         self.repo = {"name": "r", "slug": "o/r", "path": "/x/r"}
@@ -613,10 +606,6 @@ class TestGroom(unittest.TestCase):
         self.assertEqual("permission", line["decision"])
         self.assertIn("Keep it?", line["step"])
         self.assertIn("Close it.", str(line))
-
-
-
-
 
     def plan(self, table, later=()):
         body = f"Epic: #9\nBlocked by: none.\nPriority: P1. Size: S. Work type: Story.\n\n{table}\n"
@@ -747,13 +736,6 @@ class SettleStopped(SettleStoppedCase):
     def assertUntouched(self, io):
         self.assertEqual(([], [], []), (io.comments, getattr(io, "cards", []), self.queued()))
 
-
-
-
-
-
-
-
     def test_with_nothing_to_spend_or_no_verdict_the_story_is_unchanged(self):
         io = SettleIo([issue(1)])
         self.stop(1)
@@ -832,9 +814,6 @@ class SettleStopped(SettleStoppedCase):
         self.assertEqual((1, {"status": "Backlog"}), io.cards[-1])
         self.assertFalse(self.queued())
         self.assertEqual(1, len(self.asked))  # no reviewer starts for the second stop
-
-
-
 
     def test_a_retry_never_lifts_a_stop_only_the_owner_may_lift(self):
         saved = f"{drain_story.SAVED} story/1, which no drain lands by itself."
@@ -955,7 +934,7 @@ class SettleStopped(SettleStoppedCase):
         self.assertEqual(["No stopped story of o/r is judged: this account cannot push to o/r."], self.said)
         self.assertUntouched(io)
 
-    def test_a_judged_story_that_stops_again_queues_one_owner_line_and_starts_no_reviewer(self):
+    def test_a_judged_story_that_stops_again_queues_no_owner_line_and_starts_no_reviewer(self):
         io = SettleIo([issue(1), issue(2)])
         io.notes[2] = said(f"{drain_io.JUDGED}, earlier.")
         self.stop(1)

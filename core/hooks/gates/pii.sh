@@ -79,7 +79,7 @@ PII_CANDIDATES="$(search_snapshot -E "${PII_SEARCH[@]}")"
 if [ -n "$PII_CANDIDATES" ]; then
   while IFS= read -r file; do
     case "$file" in
-      *.env.example|.gitignore|docs/PII-GATE.json|.githooks/*) continue ;;
+      *.env.example|.gitignore|docs/PII-GATE.json|.githooks/pre-commit|.githooks/pre-push|.githooks/commit-msg) continue ;;
     esac
     matches_glob "$file" "$PII_EXEMPT" && continue
     case "$PII_HELD" in *$'\n'"$file"$'\n'*) continue ;; esac

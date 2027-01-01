@@ -206,8 +206,8 @@ def named_code(body, answer):
     return any(n in where for n in names)
 
 
-COUNT_CHECK = re.compile(r"^(?:git grep|grep)\b.*\s-c\b|^wc -l\b")  # a count check, which must state the value it prints
-COUNT_VALUE = re.compile(r"\bprints \d+\b|\bfinds no match\b|\bfinds at least \d+\b", re.I)
+COUNT_CHECK = re.compile(r"^(?:git grep|grep|wc -l)\b")  # a search or count, which must state the result it gives
+COUNT_VALUE = re.compile(r"\bprints \d+\b|\bfinds (?:no match|nothing)\b|\bfinds at least \d+\b", re.I)
 COUNT_VAGUE = re.compile(r"\b(?:lower than|fewer than|more than|by the number)\b", re.I)  # a count with no fixed answer
 LONG_ANALYSIS = re.compile(r"^[ \t*-]*(?:Change:|When\b|Then\b)[^\n]*\b(?:overlap\.py|cut_measure\.py --map)\b", re.I | re.M)  # a build cannot finish it
 CHANGE_FILE = re.compile(r"^([ \t*-]*Change:[ \t]*(?:edit|repair|new)[ \t]+)\S+", re.I | re.M)  # the file a Change line edits, which may be overlap.py itself
@@ -222,13 +222,13 @@ def check_run_problems(body, root):
 
 
 def count_value_problems(body):
-    """(part, fix) for each `grep -c` or `wc -l` check on a Then or And line whose prose states no value it prints, or states a vague one."""
+    """(part, fix) for each `grep` or `wc -l` check on a Then or And line whose prose states no value it prints, or states a vague one."""
     problems = []
     for line in agent_loop.CHECK_LINE.findall(body):
         prose = agent_loop.NAMED_CHECK.sub("", line)
         if COUNT_VAGUE.search(prose) or not COUNT_VALUE.search(prose):
             problems += [(f"Count check `{command}` has no fixed answer",
-                          "state the value it must print, such as \"prints 29\" or \"finds no match\", not a comparison")
+                          "state the result, \"prints N\", \"finds no match\" or \"finds at least N\", not a comparison")
                          for command in agent_loop.NAMED_CHECK.findall(line) if COUNT_CHECK.search(command)]
     return problems
 
@@ -275,8 +275,8 @@ CITED_FILE = re.compile(rf"[\w./-]+\.(?:{FILE_EXT})\b", re.I)
 
 
 def discovery_required(body, root=None):
-    """The trigger phrase when BODY needs a `Discovery:` brief: a Creates line, a size of M or more, an epic work type, or
-    a repair of a function that recent_repairs finds repaired in the last 30 days. "" when none apply."""
+    """The trigger phrase when BODY needs a `Discovery:` brief, one of the triggers `references/story-template.md` lists,
+    or "" when none apply."""
     if intake.creates(body):
         return "a Creates line"
     s = size_field(body)

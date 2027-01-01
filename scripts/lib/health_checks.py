@@ -105,7 +105,7 @@ def role_line() -> str:
 
 def main_checkout_exists(root: Path) -> bool:
     """True when a checkout of the repo at `root` has main checked out, the users' view."""
-    return "branch refs/heads/main" in gitfiles.out(root, "worktree", "list", "--porcelain").splitlines()
+    return f"branch refs/heads/{gitfiles.RELEASE_BRANCH}" in gitfiles.out(root, "worktree", "list", "--porcelain").splitlines()
 
 
 def _check_maintainer(landing: list[Problem]) -> list[Problem]:
@@ -131,7 +131,7 @@ def _check_install_settings() -> list[Problem]:
     fail health, since a branch can be deliberate. A maintainer then gets the canary landing and the Maintainer section."""
     if not is_maintainer():
         here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
-        if here and here not in ("main", "HEAD"):
+        if here and here not in (gitfiles.RELEASE_BRANCH, "HEAD"):
             return [row("INFO", f"this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch the owner lands on")]
         return []
     return _check_maintainer(_canary_landing())

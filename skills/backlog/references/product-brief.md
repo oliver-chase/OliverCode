@@ -1,6 +1,6 @@
 # Product brief template
 
-Each repo keeps a docs/PRODUCT.md with its purpose, goal, metric, date and decision rights, drafted by the roles and confirmed by the owner once. The roles judge every ask against the repo's goal.
+Each repo keeps a docs/PRODUCT.md with its purpose, goal, metric, date and decision rights, drafted by the session and confirmed by the owner once. The roles judge every ask against the repo's goal.
 
 ## Format
 
@@ -16,7 +16,7 @@ A repo's docs/PRODUCT.md holds these sections in this order:
 
 ## How the roles use this
 
-1. **Product owner role**: The session drafts this brief from the repo code, its data, and the ask, and writes docs/PRODUCT.md. The owner decides each section the repo cannot answer (goal, metric target, decision rights), asked as "When a field is unknown" below says.
+1. **The session**: Drafts this brief from the repo code, its data, and the ask, and writes docs/PRODUCT.md, with the read-roles agent returning the open questions. The owner decides each section the repo cannot answer (goal, metric target, decision rights), asked as "When a field is unknown" below says.
 
 2. **Any role reading a brief**: Judges the ask against the goal. If the ask helps the team reach the goal by the target date, it fits the product. If not, the brief is the reason to defer or decline.
 

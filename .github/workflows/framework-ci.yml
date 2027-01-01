@@ -27,7 +27,11 @@ jobs:
       # Health checks this machine's setup (hooks path, links, jobs), which a fresh runner never has, so CI runs
       # validation only. validate.sh covers the pre-commit gates, reference
       # integrity, bloat, code quality and the smoke tests.
+      # CI has one fixed budget, not the load-scaled default: the tests need about 450 seconds on this runner, and the
+      # default (300, doubled only under load) stopped them with exit 124 and no failing test (#3791).
       - name: Validate gates over the whole tree
+        env:
+          OLIVERCODE_VALIDATE_TIMEOUT: 900
         run: bash scripts/validate.sh --tree
 
       # The property this repo exists to have: a stranger can clone it and it

@@ -20,11 +20,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import failure_log, gitfiles, limits, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
+from lib import failure_log, gitfiles, limits, local_config, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
 from lib.usage_sessions import json_objects  # noqa: F401 -- the one JSON line reader, re-exported for cmd_status and report_days
 from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # noqa: F401 -- re-exported: the loop's callers read the run log through it
-from lib.gitfiles import default_branch, is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
-from lib.limits import LIMITS, ceiling, is_fixed, limit, limit_note, pin_of  # noqa: F401 -- limit_note is read through this module
+from lib.gitfiles import is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
+from lib.limits import ceiling, is_fixed, limit, pin_of
 from lib.local_config import OC_ROOT, setting  # noqa: F401 -- setting is read through this module
 from lib.policy import validation_command
 from lib.validate_gates import PROGRESS
@@ -121,11 +121,6 @@ GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn co
 STEP_GAP = 60  # seconds after a drop in which no process drops the limits again: every process that sees one overload costs one step in all
 
 
-def turns() -> int:
-    """How many full validations this computer runs at once; a run naming its tests takes no turn."""
-    return limit("validationTurns")
-
-
 def builders() -> int:
     """How many builders the drain holds at once on this computer."""
     return limit("maxBuilders")
@@ -165,7 +160,7 @@ def _tune(calm, say=print):
         drop = False  # another process stepped down for this overload
     if drop:
         state["stepped"] = stamp
-    for name in LIMITS:
+    for name in limits.LIMITS:
         if is_fixed(name):
             continue
         level, reason = limit(name), (state.get(name) or {}).get("why", "")
@@ -188,8 +183,8 @@ def low_cause() -> str:
 def _listed() -> list[tuple[int, str, float, str, bool]]:
     """(pid, name, CPU percent, story number or "", whether it is OliverCode's own) for each process, busiest first, or [] when ps fails.
     Own means it descends from this run or names a story worktree in its command or environment; the story is the nearest one its parents name."""
-    from lib import placement
-    worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-(\d+)(?![^/\s])")
+    from lib import placement, repo_state
+    worktree = repo_state.story_worktree(re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name))
     listed = process_table.listing("-Ao", "pid=,ppid=,pcpu=,comm=").splitlines()
     shown = process_table.listing("-E", "-ww", "-Ao", "pid=,command=").splitlines()
     rows = [r for r in (line.split(None, 3) for line in listed) if len(r) == 4]
@@ -277,7 +272,7 @@ def turn(say=print):
         try:
             folder = failure_log.home() / "validate-turns"
             folder.mkdir(parents=True, exist_ok=True)
-            while not (held := next(filter(None, (smoke_runner.lock_slot(folder / f"turn-{n}") for n in range(turns()))), None)):
+            while not (held := next(filter(None, (smoke_runner.lock_slot(folder / f"turn-{n}") for n in range(limit("validationTurns")))), None)):
                 if began is None:
                     began = time.monotonic()
                     load = f" The load is above the core count. Busiest: {busiest()}." if os.getloadavg()[0] > (os.cpu_count() or 1) else ""
@@ -539,20 +534,25 @@ def tree_state(cwd: str | Path) -> tuple[str, str] | None:
 def branch_diff(cwd: str | Path, cut: bool = True, since: str = "") -> str:
     """The story's whole diff against origin's default branch, or only what came after the commit `since`, cut at DIFF_LIMIT characters with a
     marker that names the files it cut unless `cut` is False, or '' when git cannot give it."""
-    span = f"{since}..HEAD" if since else f"origin/{default_branch(cwd)}...HEAD"
+    span = f"{since}..HEAD" if since else f"origin/{gitfiles.default_branch(cwd)}...HEAD"
     ran = gitfiles.run(cwd, "diff", span)
     if ran.returncode != 0:
         return ""
     return cut_diff(ran.stdout) if cut else ran.stdout
 
 
+def diff_parts(diff: str) -> list[tuple[str, int, int]]:
+    """(b-side path, start, end) of each file's part of `diff`."""
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/\S+ b/(\S+)", diff, re.M)]
+    ends = [start for start, _ in starts[1:]] + [len(diff)]
+    return [(name, start, end) for (start, name), end in zip(starts, ends)]
+
+
 def cut_diff(full: str) -> str:
     """The diff, or its first DIFF_LIMIT characters followed by the files the cut left unseen in full, so no reader passes a diff it did not see."""
     if len(full) <= DIFF_LIMIT:
         return full
-    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/(\S+) b/", full, re.M)]
-    ends = [start for start, _ in starts[1:]] + [len(full)]
-    unseen = [name for (_, name), end in zip(starts, ends) if end > DIFF_LIMIT]  # the file the cut lands in is partly seen, so it is named too
+    unseen = [name for name, start, end in diff_parts(full) if end > DIFF_LIMIT]  # the file the cut lands in is partly seen, so it is named too
     which = ", ".join(unseen) if unseen else "the rest of the diff"
     return f"{full[:DIFF_LIMIT]}\n[The diff was cut at {DIFF_LIMIT} characters. The reader did not see these files in full: {which}.]\n"
 
@@ -564,10 +564,8 @@ TESTS_LINE = re.compile(r"^\W*Tests:.*$", re.M | re.I)
 
 def added_tests(diff: str) -> list[str]:
     """The FILE::name of each `def test_` line `diff` adds under tests/ or a skill's test_*.py, in the order the diff holds them."""
-    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/(\S+) b/", diff, re.M)]
-    ends = [start for start, _ in starts[1:]] + [len(diff)]
     found = []
-    for (start, path), end in zip(starts, ends):
+    for path, start, end in diff_parts(diff):
         if path.startswith("tests/") or TEST_FILE.search(path):
             found += [f"{path}::{name}" for name in ADDED_TEST.findall(diff[start:end])]
     return found
@@ -599,10 +597,18 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
 
 
 def default_branch_config(cwd: str, key: str):
-    """The value of `key` in docs/backlog-config.json as the default branch holds it, so a builder's own branch cannot change it, else None."""
-    shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    """The value of `key` in docs/backlog-config.json as the default branch holds it, so a builder's own branch cannot change it, else None.
+    A repo that keeps the file out of git has it only in the main checkout, which is read then, and never the worktree's copy."""
+    shown = gitfiles.run(cwd, "show", f"origin/{gitfiles.default_branch(cwd)}:docs/backlog-config.json")
+    text = shown.stdout if shown.returncode == 0 else None
+    if text is None and gitfiles.run(cwd, "check-ignore", "-q", "docs/backlog-config.json").returncode == 0:
+        main = local_config.main_checkout_config(cwd)
+        try:
+            text = main.read_text() if main else None
+        except OSError:
+            text = None
     try:
-        return json.loads(shown.stdout).get(key) if shown.returncode == 0 else None
+        return json.loads(text).get(key) if text else None
     except (ValueError, AttributeError):
         return None
 
@@ -662,7 +668,7 @@ def changes_risky(cwd: str | Path) -> bool:
     """True when the branch's commits change a risky path, or git cannot say. A folder with no git has nothing to land."""
     if not (Path(cwd) / ".git").exists():
         return False
-    ran = gitfiles.run(cwd, "diff", "--no-renames", "--name-only", "-z", f"origin/{default_branch(cwd)}...HEAD")
+    ran = gitfiles.run(cwd, "diff", "--no-renames", "--name-only", "-z", f"origin/{gitfiles.default_branch(cwd)}...HEAD")
     return ran.returncode != 0 or bool(risky_paths(ran.stdout.split("\0")))
 
 
@@ -806,7 +812,7 @@ CHECK_TIMEOUT = 60  # seconds a story's named check gets before it counts as a f
 CHECK_FAIL = re.compile(r"^`([^`]+)` fails:")  # story_checks' own finding, read back in run_loop to count a repeating check by its command
 
 
-ABSENCE = re.compile(r"\b(?:no|not|none|nothing|never|absent|without|zero|empty|gone|removed)\b", re.I)  # a Then line that expects a grep to find nothing
+ABSENCE = re.compile(r"\b(?:finds|prints) (?:no|nothing|none)\b", re.I)  # a Then line that expects a grep to find nothing; "never" or "without" elsewhere in the line does not count
 PRINTED = re.compile(r"(?<!code )(?<!status )\b(?:prints|is) (\d+)\b")  # a stated printed value, such as "prints 29"; "prints 0" is also a stated zero count
 
 
@@ -900,7 +906,7 @@ DATA_FILE = re.compile(r"\.(?:json|jsonl|csv|tsv)$", re.I)  # left unread, these
 
 def diff_files(diff: str) -> set[str]:
     """The b-side path of every file `diff` touches."""
-    return set(re.findall(r"^diff --git a/\S+ b/(\S+)", diff, re.M))
+    return {name for name, _, _ in diff_parts(diff)}
 
 
 def excused_unread(left: str, full: str) -> bool:
@@ -1005,7 +1011,7 @@ def _log_totals() -> dict:
     if _LOGGED["key"] != key:
         totals: dict = {}
         for row in run_log_rows():
-            if not row.get("reader_failed"):  # as in SPEND
+            if not (row.get("reader_failed") or row.get("audit")):  # as in SPEND
                 k = (row.get("story"), row.get("slug"))
                 totals[k] = totals.get(k, 0.0) + float(row.get("cost_usd") or 0)
         _LOGGED.update(key=key, totals=totals)
@@ -1064,9 +1070,9 @@ def tell_slow_tests(reply: dict, session: str, n: int, tell) -> None:
 
 
 def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", reader_failed: bool = False,
-              kind: str = "overhead") -> None:
+              kind: str = "overhead", audit: bool = False) -> None:
     """Append one JSON line for a model call to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time.
-    A log that cannot be written never stops a loop."""
+    An `audit` row is an audit reader's: the run's limit counts its cost, and no story's own limit does. A log that cannot be written never stops a loop."""
     usage = reply.get("usage") or {}
     row = {"story": story, "round": n, "kind": kind, "model": model_name, "input": usage.get("input", 0), "output": usage.get("output", 0),
            "cache_read": usage.get("cache_read", 0), "cache_write": usage.get("cache_write", 0), "cost_usd": reply.get("cost_usd"),
@@ -1081,6 +1087,8 @@ def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", r
         row["slug"] = STORY_SLUG[owner]  # which repo's story this cost is, since two repos reuse a number
     if reader_failed:
         row["reader_failed"] = True  # its cost is logged and never counts toward BACKSTOP
+    elif audit:
+        row["audit"] = True  # as reader_failed, for the story's own limit
     else:
         SPEND[owner] = SPEND.get(owner, 0.0) + float(reply.get("cost_usd") or 0)
     if reply.get("usage_unknown"):
@@ -1188,7 +1196,7 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
 
 
 def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
-               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False, held_at: str = "",
+               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, held_at: str = "",
                returns: int = 0) -> dict:
     """What follows a passed validation: no reader for a routine story unless a risky path calls for one, else a fresh reader of the commits.
     Returns the loop's result with 'done', or {'finding'} when a fix session is due."""
@@ -1209,7 +1217,7 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
         return {"done": False, "refused": refused, "reason": refused, **so_far}
     # the reader has no git, and a quoted sweep row lives in a commit message
     messages = gitfiles.out(cwd, "log", "--format=%B",
-                            f"origin/{default_branch(cwd)}..HEAD").strip()
+                            f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip()
     # a held commit a rebase replaced is no longer in HEAD's history, so the read is a whole one
     held = held_at and gitfiles.run(cwd, "merge-base", "--is-ancestor", held_at, "HEAD").returncode == 0
     again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held else {}
@@ -1293,7 +1301,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     stronger = False  # whether the one round a model up after a repeated validation failure was started
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
-                 and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
+                 and gitfiles.out(cwd, "rev-list", "--count", f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip() in ("", "0"))
     while True:  # a failure that changed earns another fix session on the same worktree
         if stop and stop.is_set():
             return halted(n, tokens, summary)
@@ -1336,7 +1344,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if gitfiles.run(cwd, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:  # the files are not the branch's commit, and a gate that refused the merge refuses it again
             return {"done": False, "stuck": True, "reason": f"The builder ended its round with a merge that is not committed, so nothing is validated. Its report: {summary.strip()[:2000] or 'none'}",
                     "rounds": n, "tokens": tokens, "summary": summary}
-        ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
+        ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
         if idle and not gitfiles.changed_paths(cwd) and ahead == "0":
             return {"done": False, "stuck": True, "no_commit": True, "reason": f"The builder finished with no commit on the branch and changed no file, so nothing is validated. Its reason: {summary.strip()[:2000] or 'none'}",
@@ -1363,14 +1371,14 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if passed and ahead.isdigit() and int(ahead) < commits and int(ahead) > made:  # a planned commit is left: the next one starts fresh and no reader runs yet
             made = int(ahead)
             tell(f"Round {n}: commit {made} of {commits} planned passed. The next starts a fresh session.")
-            log = gitfiles.out(cwd, "log", "--oneline", f"origin/{default_branch(cwd)}..HEAD").strip()
+            log = gitfiles.out(cwd, "log", "--oneline", f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip()
             prompt, claude_session = f"{prompt}\n\nThe commits so far:\n{log}\n\nBuild the next planned commit only.", ""
             continue
         if passed:
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
             try:
                 outcome = after_pass(task, cwd, session, f"{tail}{kept}", run, say, model_name, review_mode, ahead,
-                                     gate, first_finding, so_far, rewrite, held_at, finding_returns)
+                                     gate, first_finding, so_far, held_at, finding_returns)
             except model.ModelStopped:
                 return halted(n, tokens, summary)
             if stop and stop.is_set():  # set during validation or the reader: the board no longer wants this story landed

@@ -57,15 +57,21 @@ def unsized_line(board: dict) -> str:
             "so set a Size on each one and move it to Ready when it is wanted.")
 
 
-def write_snapshot(snapshot: dict, target: Path, stamp: str) -> Path:
+def write_snapshot(snapshot: dict, target: Path, stamp: str, board: dict) -> Path:
     # The git dir is never tracked, so a snapshot of item titles cannot be committed by accident.
     found = subprocess.run(["git", "-C", str(target), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True)
     if found.returncode != 0 or not found.stdout.strip():
         raise SetupError(f"{target} has no git dir to keep the board snapshot in. Run git init there first.")
     path = Path(found.stdout.strip()) / "backlog-backups" / f"backlog-snapshot-{stamp}.json"
     write_config(path, snapshot)
-    for old in path.parent.glob("backlog-snapshot-*.json"):  # only the last snapshot is kept
-        if old != path:
+    for old in path.parent.glob("backlog-snapshot-*.json"):
+        if old == path:
+            continue
+        try:
+            differs = bool(count_problems(board, json.loads(old.read_text()), {}))
+        except (KeyError, ValueError, TypeError):
+            differs = False  # unreadable: not a restore point
+        if not differs:  # an older snapshot the board no longer matches may hold the original values, so it stays
             old.unlink(missing_ok=True)
     return path
 
@@ -96,7 +102,7 @@ def load_config(path: Path) -> dict | None:
         raise SetupError(f"{path.name} cannot be read as JSON. Fix the file or delete it, then run backlog-setup again.")
     if not isinstance(config, dict) or not (config.get("repoOwner") and config.get("repoName")):
         raise SetupError(f"{path.name} names no repoOwner and repoName. Copy shared/backlog-config.example.json over it.")
-    import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_dispatch
+    import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_drain
     if check_board_hygiene.placeholder_values(config):
         return None
     return config
@@ -412,7 +418,7 @@ def _run_setup(target, apply, api, oc_root, out, restore=None) -> int:
     if apply and needs_write:
         snapshot = snapshot_board(board, {"id": board["id"], "number": board["number"], "title": board["title"]},
                                   stamp)
-        backup = write_snapshot(snapshot, target, stamp)
+        backup = write_snapshot(snapshot, target, stamp, board)
         out(f"Snapshot of {snapshot['itemCount']} item(s) saved to {backup}")
         try:
             for p in needs_write:

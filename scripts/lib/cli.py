@@ -16,6 +16,7 @@ from lib import failure_log, gh_budget, local_config
 # suite is run and passes on 3.12. Health, the launcher and the install fix text all read this one value.
 MIN_PYTHON = (3, 12)
 MIN_PYTHON_TEXT = ".".join(map(str, MIN_PYTHON))
+NEWEST_PYTHON_MINOR = 20  # the newest python3.N the hooks and `olivercode` look for; raise it when a newer Python ships
 # The oldest gh whose `api --paginate --slurp` the code calls (2.48).
 MIN_GH = (2, 48)
 MIN_GH_TEXT = ".".join(map(str, MIN_GH))
@@ -62,7 +63,7 @@ def python_version(exe: str) -> tuple[int, int] | None:
 
 def python_paths(dirs: list[str] | None = None) -> list[str]:
     """The python3.N (N from MIN_PYTHON up) and python3 files on PATH and in the usual install folders, newest name first, each real file once."""
-    names = [f"python3.{m}" for m in range(20, MIN_PYTHON[1] - 1, -1)] + ["python3"]
+    names = [f"python3.{m}" for m in range(NEWEST_PYTHON_MINOR, MIN_PYTHON[1] - 1, -1)] + ["python3"]
     dirs = os.environ.get("PATH", "").split(os.pathsep) + list(_SEARCH_DIRS) if dirs is None else dirs
     seen, out = set(), []
     for name in names:
@@ -132,9 +133,40 @@ def use_newer_python(args: list[str], required: bool = False) -> None:
         sys.exit(f"python3 is {sys.version_info[0]}.{sys.version_info[1]} and OliverCode needs {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
 
 
+SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap, and a heads down run's when none is named
+
+
+def spend_cap_words() -> str:
+    """The spend cap as the help and the guide print it."""
+    return f"{SPEND_CAP:g} US dollars"
+
+
+def drain_help() -> str:
+    """The drain entry's help, with the spend cap read when it is built."""
+    return (
+        "Start a detached process, with its log under the OliverCode home, that works a "
+        "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
+        "gated skipped), P0 first, start builders one at a time while the computer has room, "
+        "up to the machine-wide limit (`maxBuilders`, or up to N with `--parallel N`), and "
+        "never two on the same files, drive each through run, validate and `olivercode land`,"
+        " restart a builder once after a crash, a timeout or a refusal of its work, and "
+        "comment the reason on a story that stops. Ends with one summary line and a run-end "
+        "row in the run log. Closing the chat or terminal does not stop it; `--foreground` "
+        "keeps it in the current terminal. Once the spend recorded since it started reaches "
+        f"{spend_cap_words()} at API prices, or what `--cap` names, it starts no new story or "
+        "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
+        " works the named repos, the first named first, until the hours pass (no end time "
+        "unless `--hours` names one), no repo has work left or the spending cap is reached "
+        f"({spend_cap_words()} at API prices unless `--cap` names one or `--no-cap` asks for none; a goal run has the same cap), and `--goal` names what the run is for, and one "
+        "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
+        "story starts and it ends after the work in progress, or at once with `--now`. "
+        "While a run is in progress, "
+        "only the run starts a drain for a repo it names")
+
+
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
-    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
+    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels, commit-msg hook, error epic (errorEpic), core.hooksPath and delete branch after merge, and asks first before adding a branch rule on GitHub. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
     ("olivercode repos", "Choose, once, which repos under repoRoot this machine governs: an archived repo is excluded with no "
      "question, every other repo and the repair question are asked once and saved in olivercode.local.json as includedRepos, "
      "excludedRepos and repairIncluded, so update and maintain read the saved answers and ask nothing. Run it again to see or "
@@ -150,28 +182,11 @@ COMMANDS = [
     ("olivercode clean [--apply]", "Clear closed and merged work with --apply, else list it"),
     ("olivercode policy init [DIR]", "Write the default permission policy (.olivercode/policy.json) into a repo. The policy_guard hook then denies commands and paths outside it and asks first at a push or a mass delete, which the runner leaves for the owner"),
     ("olivercode validated record|check SHA", "Record a passing validation of the working tree in ~/.olivercode/validated.jsonl, or check that a commit's tree has one under 7 days old. The pre-push hook refuses a push to main without it; OLIVERCODE_ALLOW_UNVALIDATED_PUSH=1 overrides"),
-    ("olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]", "Show whether the shared GitHub rate-limit hold is on and until when. clear lifts the hold early, report shows what each session spent, queue holds a gh command for the reset and replay or --schedule runs the queue"),
+    ("olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...|run -- gh ...]", "Show whether the shared GitHub rate-limit hold is on and until when. clear lifts the hold early, report shows what each session spent, queue holds a gh command for the reset, replay or --schedule runs the queue, and run -- gh ... sends one gh command now through the same budget, for shell files"),
     ("olivercode board fit BODY_FILE --title TITLE --config FILE", "Reads a story body for its fit, with no model call: adds a Related line to a story body for each open story whose Files area overlaps and names each Files area path that is not on the branch stories land on (origin's copy, fetched first; the engineBranch on an OliverCode checkout) and that no Creates line names, and it changes no issue"),
     ("olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | REPO... "
      "[--hours H] [--cap DOLLARS | --no-cap] [--goal TEXT] | [REPO] --stop [--now]",
-     "Start a detached process, with its log under the OliverCode home, that works a "
-     "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
-     "gated skipped), P0 first, start builders one at a time while the computer has room, "
-     "up to the machine-wide limit (`maxBuilders`, or up to N with `--parallel N`), and "
-     "never two on the same files, drive each through run, validate and `olivercode land`,"
-     " restart a builder once after a crash, a timeout or a refusal of its work, and "
-     "comment the reason on a story that stops. Ends with one summary line and a run-end "
-     "row in the run log. Closing the chat or terminal does not stop it; `--foreground` "
-     "keeps it in the current terminal. Once the spend recorded since it started reaches "
-     "100 US dollars at API prices, or what `--cap` names, it starts no new story or "
-     "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
-     " works the named repos, the first named first, until the hours pass (no end time "
-     "unless `--hours` names one), no repo has work left or the spending cap is reached "
-     "(100 US dollars at API prices unless `--cap` names one or `--no-cap` asks for none; a goal run has the same cap), and `--goal` names what the run is for, and one "
-     "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
-     "story starts and it ends after the work in progress, or at once with `--now`. "
-     "While a run is in progress, "
-     "only the run starts a drain for a repo it names"),
+     drain_help()),
     ("olivercode where [REPO] [--json]", "Answer where things stand from the run log, claims, owner queue and maintenance log, with no model or GitHub call: what is building, what landed, the next Ready story, what needs the owner, today's spend and the last check's problem. With --json, print those parts as one JSON object"),
     ("olivercode stop", "Stop every run without you: each drain and heads down run ends as on Ctrl-C, so claims are released and work in progress is saved, and the scheduled jobs are unloaded. No run starts until `olivercode resume`. A run that ignores the signal is named with its process id and nothing else is killed"),
     ("olivercode resume [REPO]", "Let runs start again after `olivercode stop`, and load the scheduled jobs that stop unloaded. With a REPO, lift only your stop of that repo (a stop holds 8 hours)"),
@@ -195,7 +210,7 @@ COMMANDS = [
      " worktree, local branch and remote branch. Work that does not land stays in its worktree"
      " with no pushed branch. The log is ~/.olivercode/land/land-REPO-N.log and ends RESULT "
      "pushed SHA, or a refusal word such as dirty-worktree or no-validate"),
-    ("olivercode promote [--rollback]", "Move the owner's staging branch to main: with no drain running, no open P0 story, every changed file read by the audit, CI passed on staging's head and main an ancestor of staging, rehearse a main user's update, validate staging's head once, tag main's old head archive/main-DATE, write one commit of staging's files to main's head, and label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were. --rollback undoes the last release: it validates the previous release's content (the nearest archive/main-DATE tag) and pushes it to main as a new commit, so no history is rewritten"),
+    ("olivercode promote [--rollback]", "Move the owner's staging branch to main: with no drain running, no open P0 story, CI passed on staging's head, main an ancestor of staging and CHANGELOG.md updated after every change it would release, rehearse a main user's update, validate staging's head once, tag main's old head archive/main-DATE, write one commit of staging's files to main's head, and label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were. --rollback undoes the last release: it validates the previous release's content (the nearest archive/main-DATE tag) and pushes it to main as a new commit, so no history is rewritten"),
     ("olivercode guide [NAME | tour | skills | design]", "Print how work runs, the first steps, every command grouped by the job it does and every skill with the phrases that load it. With NAME, say what that command, gate, guard, scheduled job or skill does and where it lives. tour lists every feature and setting, skills the phrases that load each skill and design how to link your design file"),
 ]
 

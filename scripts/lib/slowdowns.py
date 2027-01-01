@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import datetime
 import statistics
 import time
 
-from lib import agent_loop
+from lib import agent_loop, failure_log
 
 VALIDATION_BUDGET = 300  # seconds, the longest cmd_land lets one validation take
 
 
 def _since(seconds: float) -> str:
     """The run log stamp `seconds` before now."""
-    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)
-    return then.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return failure_log.stamp(time.time() - seconds)
 
 
 def run_pace(landed: int, began: float, slug: str, sessions: int = 1) -> dict:

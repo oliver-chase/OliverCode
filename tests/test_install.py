@@ -260,7 +260,9 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertIn("delete the autoCompactWindow line", out)
 
     def test_install_sets_the_window_once_and_moves_the_one_it_set_earlier(self):
-        out = self.install()
+        with mock.patch("lib.health_checks._check_install_settings") as dropped:
+            out = self.install()
+        dropped.assert_not_called()  # install starts no settings check whose result it drops
         self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
         self.assertIn("[SET] autoCompactWindow 250000", out)
         record = health_chat.auto_compact_record()
@@ -588,20 +590,21 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         cmd_install.command_uninstall(self.root)
         self.assertEqual("mine", link.read_text())
 
-    def test_the_role_agent_is_linked_and_lists_only_read_grep_glob_tools(self):
-        agents = ["read-roles"]
+    def test_every_agent_file_lists_only_read_grep_glob_tools_and_the_role_agent_is_linked(self):
+        agents = sorted((REPO_ROOT / "core" / "agents").glob("*.md"))
+        self.assertTrue(agents)
+        for agent in agents:  # the real files: a tools line that gains Bash or Edit fails here
+            with self.subTest(agent=agent.name):
+                self.assertEqual(["tools: Read, Grep, Glob"], [line for line in agent.read_text().splitlines() if line.startswith("tools:")])
+        source = REPO_ROOT / "core" / "agents" / "read-roles.md"
         agents_dir = self.root / "core" / "agents"
         agents_dir.mkdir(parents=True, exist_ok=True)
-        for agent in agents:
-            source = agents_dir / f"{agent}.md"
-            source.write_text(f"---\nname: {agent}\ntools: Read, Grep, Glob\n---\n")
+        shutil.copy(source, agents_dir / source.name)
         claude_dir = self._claude()
         self.assertEqual(cmd_install.command_install(self.root), 0)
-        for agent in agents:
-            link = claude_dir / "agents" / f"{agent}.md"
-            self.assertEqual(link.resolve(), (agents_dir / f"{agent}.md").resolve())
-            content = link.read_text()
-            self.assertIn("tools: Read, Grep, Glob", content, f"{agent}.md does not have correct tools line")
+        link = claude_dir / "agents" / source.name
+        self.assertEqual(link.resolve(), (agents_dir / source.name).resolve())
+        self.assertIn("tools: Read, Grep, Glob", link.read_text())
 
     def test_core_hooksPath_is_never_set_outside_this_checkout_or_over_the_owners_own_value(self):
         git(self.root, "config", "core.hooksPath", ".git/hooks")

@@ -1,13 +1,10 @@
-import atexit
-import shutil
 import sys
-import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-import _support
+from _support import temp_dir, write_files  # noqa: E402
 
 import done_check
 
@@ -23,13 +20,11 @@ def fake(outputs):
     return run
 
 
-def repo(readme="", accepted=""):
-    root = Path(tempfile.mkdtemp())
-    atexit.register(shutil.rmtree, root, True)
+def repo(case, readme="", accepted=""):
+    """A plain folder with a README, and docs/AUDIT-ACCEPTED.md when ACCEPTED is given. It is not a git repo."""
+    root = temp_dir(case)
     (root / "docs").mkdir()
-    (root / "README.md").write_text(readme)
-    if accepted:
-        (root / "docs/AUDIT-ACCEPTED.md").write_text(accepted)
+    write_files(root, {"README.md": readme, **({"docs/AUDIT-ACCEPTED.md": accepted} if accepted else {})})
     return root
 
 
@@ -59,10 +54,10 @@ class DoneCheckTest(unittest.TestCase):
         notes = {"portability.py": (0, "note            SKILL.md  org-name check had no names\n")}
         for out in ({}, clean_voice, debt_only, no_voice_file, untested, fail_open, notes):
             with self.subTest(out=out):
-                self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
+                self.assertEqual(self.names(done_check.checks(repo(self, "Sharing: portable\n"), run=fake(out))), set())
 
     def test_missing_verdict_and_a_failing_validation_fail(self):
-        root = repo()
+        root = repo(self)
         (root / "package.json").write_text('{"scripts": {"validate": "x"}}')
         results = done_check.checks(root, run=fake({"validate": (1, "boom\n")}))
         self.assertEqual(self.names(results), {"validation", "sharing verdict recorded"})
@@ -70,7 +65,7 @@ class DoneCheckTest(unittest.TestCase):
     def test_voice_and_sweep_rows_fail(self):
         out = {"fleet_check": (0, "voice: 2 contrast framing\n"),
                "sweep.py": (0, "unused-def  a.py:3  dead\n")}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), {"voice", "sweep"})
+        self.assertEqual(self.names(done_check.checks(repo(self, "Sharing: portable\n"), run=fake(out))), {"voice", "sweep"})
 
     def test_a_crashed_missing_or_traceback_helper_fails_its_check(self):
         trace = "Traceback (most recent call last):\n  File x\nKeyError: 'k'\n"
@@ -83,23 +78,23 @@ class DoneCheckTest(unittest.TestCase):
         )
         for out, failing in cases:
             with self.subTest(out=out):
-                self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), failing)
+                self.assertEqual(self.names(done_check.checks(repo(self, "Sharing: portable\n"), run=fake(out))), failing)
 
     def test_a_sweep_row_for_a_path_with_a_space_matches_its_accepted_row(self):
         out = {"sweep.py": (0, 'orphan      "my dir/a.py"  nothing names it\n')}
-        self.assertEqual({"sweep"}, self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))))
-        root = repo("Sharing: portable\n", 'Accepted: orphan "my dir/a.py" - kept\n')
+        self.assertEqual({"sweep"}, self.names(done_check.checks(repo(self, "Sharing: portable\n"), run=fake(out))))
+        root = repo(self, "Sharing: portable\n", 'Accepted: orphan "my dir/a.py" - kept\n')
         self.assertEqual(set(), self.names(done_check.checks(root, run=fake(out))))
 
     def test_an_accepted_sweep_row_survives_a_line_number_change(self):
         out = {"sweep.py": (0, "unused-def  lib/mod.py:5  dead\n")}
-        root = repo("Sharing: portable\n", "Accepted: unused-def lib/mod.py:4 - kept for a hook\n")
+        root = repo(self, "Sharing: portable\n", "Accepted: unused-def lib/mod.py:4 - kept for a hook\n")
         self.assertEqual(set(), self.names(done_check.checks(root, run=fake(out))))
 
     def test_an_accepted_row_needs_its_reason_and_a_missing_backlog_skill_fails_the_board_check(self):
         out = {"sweep.py": (0, "unused-def  a.py:3  dead\n")}
-        self.assertEqual({"sweep"}, self.names(done_check.checks(repo("Sharing: portable\n", "Accepted: unused-def a.py:3\n"), run=fake(out))))
-        root = repo("Sharing: portable\n")
+        self.assertEqual({"sweep"}, self.names(done_check.checks(repo(self, "Sharing: portable\n", "Accepted: unused-def a.py:3\n"), run=fake(out))))
+        root = repo(self, "Sharing: portable\n")
         (root / "docs/backlog-config.json").write_text("{}")
         with unittest.mock.patch.object(done_check, "HYGIENE", root / "gone.py"):
             self.assertEqual({"board hygiene"}, self.names(done_check.checks(root, run=fake({}))))
@@ -116,7 +111,7 @@ class DoneCheckTest(unittest.TestCase):
         for listing, failing, shown, hidden in cases:
             with self.subTest(listing=listing):
                 self.gh_out = {"api": (0, listing)}
-                results = done_check.checks(repo("Sharing: portable\n"), run=fake({}))
+                results = done_check.checks(repo(self, "Sharing: portable\n"), run=fake({}))
                 self.assertEqual(self.names(results), failing)
                 detail = dict((n, d) for n, _, d in results)["no open issue"]
                 if shown:
@@ -129,13 +124,13 @@ class DoneCheckTest(unittest.TestCase):
         def run(cmd, cwd, env=None):
             calls.append(cmd)
             return 0, ""
-        root = repo("Sharing: portable\n")
+        root = repo(self, "Sharing: portable\n")
         (root / "package.json").write_text('{"scripts": {"validate": "x"}}')
         done_check.checks(root, run=run)
         self.assertEqual(1, sum("validate" in str(c) for c in calls))
 
     def test_a_skills_repo_with_no_command_of_its_own_runs_the_drain_default(self):
-        root = repo("Sharing: portable\n")
+        root = repo(self, "Sharing: portable\n")
         (root / ".olivercode").mkdir()
         (root / ".olivercode/policy.json").write_text('{"kind": "skills"}')
         (root / "skills/a").mkdir(parents=True)
@@ -143,39 +138,39 @@ class DoneCheckTest(unittest.TestCase):
         self.assertIn("validation", self.names(done_check.checks(root, run=fake({"check_skill_structure": (1, "bad\n")}))))
 
     def test_a_prose_line_is_not_a_sharing_verdict(self):
-        self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing portable tools are easy to clone.\n"), run=fake({}))))
+        self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo(self, "Sharing portable tools are easy to clone.\n"), run=fake({}))))
 
     def test_a_personal_verdict_needs_its_reason(self):
-        self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing: personal\n"), run=fake({}))))
-        self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing: personal -\n- next line\n"), run=fake({}))))
+        self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo(self, "Sharing: personal\n"), run=fake({}))))
+        self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo(self, "Sharing: personal -\n- next line\n"), run=fake({}))))
         self.assertNotIn("sharing verdict recorded",
-                         self.names(done_check.checks(repo("Sharing: personal - my own notes\n"), run=fake({}))))
+                         self.names(done_check.checks(repo(self, "Sharing: personal - my own notes\n"), run=fake({}))))
 
     def test_personal_verdict_only_counts_secrets(self):
         out = {"portability.py": (1, "personal-email  1-addresses  x\nhistory-secret  2-commits  y\nsignals: none\nportability: 2 blocker(s)\n")}
-        personal = done_check.checks(repo("Sharing: personal - uses my own notes\n"), run=fake(out))
-        portable = done_check.checks(repo("Sharing: portable\n"), run=fake(out))
+        personal = done_check.checks(repo(self, "Sharing: personal - uses my own notes\n"), run=fake(out))
+        portable = done_check.checks(repo(self, "Sharing: portable\n"), run=fake(out))
         self.assertIn("portability", self.names(personal))
         self.assertIn("portability", self.names(portable))
         only_email = {"portability.py": (1, "personal-email  1-addresses  x\nportability: 1 blocker(s)\n")}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: personal - mine\n"), run=fake(only_email))), set())
+        self.assertEqual(self.names(done_check.checks(repo(self, "Sharing: personal - mine\n"), run=fake(only_email))), set())
 
     def test_an_accepted_count_row_hides_only_that_count(self):
         accepted = "Accepted: history-secret 2-commits - revoked\n"
         for printed, hidden in (("2-commits", True), ("3-commits", False)):
             out = {"portability.py": (1, f"history-secret  {printed}  y\n")}
-            root = repo("Sharing: personal - mine\n", accepted)
+            root = repo(self, "Sharing: personal - mine\n", accepted)
             self.assertEqual("portability" not in self.names(done_check.checks(root, run=fake(out))), hidden, printed)
 
     def test_epic_must_be_closed(self):
         self.gh_out = {"issue view": (0, '{"state": "OPEN", "body": ""}'), "issue list": (0, "2\n")}
-        root = repo("Sharing: portable\n")
+        root = repo(self, "Sharing: portable\n")
         results = done_check.checks(root, epics=[5], run=fake({}))
         self.assertEqual({cwd for _, cwd in self.gh_calls}, {root})  # every gh read runs in the repo
         self.assertEqual(self.names(results), {"epic #5 closed", "no open story under epic #5"})
 
     def test_a_board_hygiene_finding_or_a_baseline_difference_fails_when_the_repo_has_a_backlog_config(self):
-        root = repo("Sharing: portable\n")
+        root = repo(self, "Sharing: portable\n")
         (root / "docs/backlog-config.json").write_text("{}")
         differs = ("kanban baseline: 1 difference(s) from shared/kanban-baseline.json:\n"
                    "  - Status: missing option In Progress. Fix: add In Progress to the Status field.\n")

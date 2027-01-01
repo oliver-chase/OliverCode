@@ -32,7 +32,7 @@ def command_repos(oc_root: Path) -> int:
     """`olivercode repos`: choose, once, which repos under repoRoot this machine governs, saved in olivercode.local.json as includedRepos, excludedRepos and repairIncluded (#3315).
     A repo GitHub reports archived is excluded with no question, and one whose archived state cannot be read right now is left out of both lists and asked about on the next run, never guessed at."""
     cfg = repo_state.config()
-    included, excluded = set(local_config.included_repos()), set(local_config.load_local().get("excludedRepos", []))
+    included, excluded = set(local_config.included_repos()), set(local_config.excluded_repos())
     print(f"OliverCode repos chooses which repos under {cfg.root} this machine governs.")
     print("=" * 40)
 
@@ -252,10 +252,10 @@ def command_place() -> int:
 def rebuild_stale_hooks(apply: bool) -> list[str]:
     """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch: rebase it onto that branch, then build its hooks again.
     A merged worktree is retired by `clean`, a dirty one or one a builder holds is kept, and a rebase that conflicts is aborted and named."""
-    from lib import agent_loop, health_standards, land_steps, placement
+    from lib import health_standards, land_steps, placement
     lines = []
     for wt in placement.worktrees():
-        base = f"origin/{agent_loop.default_branch(wt.path)}"
+        base = f"origin/{gitfiles.default_branch(wt.path)}"
         if wt.dirty or wt.merged or not health_standards.stale_hook(wt.path, base):
             continue
         if why := placement.held_reason(wt):  # a builder may be working in it, so a rebase would change it under them

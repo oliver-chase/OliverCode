@@ -1,5 +1,4 @@
-"""Repo hygiene checks `olivercode maintain` runs across every repo under repoRoot: docs that trail the code, and a tracked document that names a file which changed long after the document did.
-`NOSYNC` names the git folder a repo moved out of a synced place keeps, which `repo_state.fleet_repos` reads."""
+"""Repo hygiene checks `olivercode maintain` runs across every repo under repoRoot: docs that trail the code, and a tracked document that names a file which changed long after the document did."""
 
 from __future__ import annotations
 
@@ -11,7 +10,6 @@ from lib import gitfiles
 STALE_DAYS = 60
 MAX_STALE_PER_REPO = 5
 BACKTICK = re.compile(r"`([^`\s]+)`")
-CODE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".cs", ".php", ".swift")  # code files: a repo holding one is asked for a system map
 
 SF_DATALESS = 0x40000000  # macOS: the file's content lives in the cloud and reading it blocks on a download
 
@@ -22,9 +20,6 @@ def evicted(path: Path) -> bool:
         return bool(getattr(os.stat(path), "st_flags", 0) & SF_DATALESS)
     except OSError:
         return True
-
-
-NOSYNC = ".git.nosync"
 
 
 def last_changed(repo: Path) -> dict[str, int]:

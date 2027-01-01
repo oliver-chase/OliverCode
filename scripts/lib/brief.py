@@ -23,8 +23,6 @@ WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the
 TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
 
 
-
-
 def test_advice(repo=None) -> str:
     """What a headless builder may run: the repo's parallel runner when it has one, else only the covering test files with the repo's own tool; never the suite the landing runs once."""
     if repo and (Path(repo) / "scripts" / "lib" / "smoke_runner.py").is_file():
@@ -206,7 +204,7 @@ def modules(created: list[str], repo) -> list[str]:
 
 def file_excerpts(body: str, repo) -> str:
     """The brief's repo facts: named code and map rows, or ''."""
-    repo, parts, total, out = Path(repo), [], 0, ""
+    repo, parts, total = Path(repo), [], 0
     for rel in intake.files_area(body):
         if not rel.endswith(CODE_SUFFIXES):
             continue

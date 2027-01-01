@@ -1,11 +1,9 @@
 import json
 import os
 import re
-import subprocess
-import sys
 import unittest
 
-from _support import REPO_ROOT, load_script, temp_dir
+from _support import load_script, run_guard, temp_dir
 
 watch_guard = load_script("scripts/hooks/watch_guard.py")
 from lib import claude_settings  # noqa: E402
@@ -103,8 +101,7 @@ class TestWatchGuard(unittest.TestCase):
 
     def test_the_pretool_hook_denies_a_monitor_and_install_matches_it(self):
         payload = {"tool_name": "Monitor", "tool_input": {"command": f"tail -f {self.LOG}"}, "cwd": "/"}
-        out = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py")], input=json.dumps(payload),
-                             capture_output=True, text=True, env={**os.environ, "OLIVERCODE_HOME": str(temp_dir(self, "olivercode-watch-"))})
+        out = run_guard(payload, {**os.environ, "OLIVERCODE_HOME": str(temp_dir(self, "olivercode-watch-"))})
         self.assertEqual("deny", json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"])
         old = {"matcher": "Bash|Edit", "hooks": [{"type": "command", "command": claude_settings._command("pretool_guard.py", claude_settings.HOOKS_DIR)}]}
         groups = claude_settings.merge({"hooks": {"PreToolUse": [old]}})["hooks"]["PreToolUse"]

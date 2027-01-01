@@ -99,7 +99,7 @@ class ParallelGates(unittest.TestCase):
 
     def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")
-        self.assertIn("GATES=(precommit bloat quality refs docs limits smoke)", text)
+        self.assertIn("GATES=(precommit bloat quality refs personal docs limits smoke)", text)
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
         self.assertEqual(2, done.returncode)
 
@@ -140,9 +140,10 @@ class SmokeRunner(unittest.TestCase):
             (root / folder / "test_same.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):  # timings are saved only to a home that exists
+            smoke_runner.save_timings({"elsewhere": 4.0}, root)
             self.assertEqual(0, smoke_runner.run(root, out, folders=[root / "a" / "unit", root / "b" / "unit"]))
             self.assertIn("Ran 2 tests across 2 modules, all passed", out.getvalue())
-            self.assertEqual({"a-unit-test_same", "b-unit-test_same"}, set(smoke_runner.load_timings(root)))
+            self.assertEqual({"a-unit-test_same", "b-unit-test_same", "elsewhere"}, set(smoke_runner.load_timings(root)))
 
     def test_a_folder_or_repo_with_no_module_fails_and_says_where_it_looked(self):
         root = self.make("pass")

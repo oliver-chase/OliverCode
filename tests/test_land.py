@@ -19,7 +19,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, model, owner_queue  # noqa: E402
+from lib import agent_loop, cmd_land, drain_io, intake, model, owner_queue  # noqa: E402
 from lib import land_gate, land_steps, placement, repo_gates, run_scope, standard  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
@@ -238,7 +238,6 @@ class TestLandSquash(Base):
             self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
 
 
-
 class TestLandStack(Base):
     """Committed stories stack in a scratch worktree and validate once (#1317)."""
 
@@ -437,8 +436,6 @@ class TestLand(Base):
         self.landed()
 
 
-
-
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
         (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
         git(self.wt, "commit", "-qam", "talkative validation")
@@ -511,7 +508,7 @@ class TestLandChatTelemetry(Base):
         self.assertFalse([r for r in rows if "slug" in r])  # the origin here is a local folder, not GitHub
 
     def test_a_run_log_that_cannot_be_read_writes_no_token_row_and_still_logs_the_landing(self):
-        with mock.patch.object(cmd_status, "kept_rows", side_effect=OSError("no")):
+        with mock.patch.object(cmd_land, "kept_rows", side_effect=OSError("no")):
             _, said = quiet(cmd_land.log_chat_build, self.wt, "9", "sess", "S", time.time() - 60)
         self.assertEqual(["claimed", "landed"], [r.get("stage") for r in self.rows()])
         self.assertIn("No token row was written for story #9", said)
@@ -525,8 +522,6 @@ class TestLandChatTelemetry(Base):
         with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
             cmd_land.log_chat_build(self.wt, "9", "sess", "S", time.time() - 60)
         self.assertEqual(["acme/widgets"] * 4, [r.get("slug") for r in self.rows()])
-
-
 
 
     def test_each_message_counts_once_across_the_stories_of_one_session(self):
@@ -556,7 +551,7 @@ class TestLandChatTelemetry(Base):
                 self.assertEqual(expected, tuple(self.counted(story) for story, _, _ in landings))
 
     def test_two_landings_that_finish_together_count_no_message_twice(self):
-        read, barrier = cmd_status.kept_rows, threading.Barrier(2, timeout=5)
+        read, barrier = cmd_land.kept_rows, threading.Barrier(2, timeout=5)
 
         def slow():
             found = read()
@@ -566,7 +561,7 @@ class TestLandChatTelemetry(Base):
                 pass
             return found
 
-        with mock.patch.object(cmd_status, "kept_rows", slow):
+        with mock.patch.object(cmd_land, "kept_rows", slow):
             both = [threading.Thread(target=cmd_land.log_chat_build, args=(self.wt, n, "sess", "S", time.time() - 60)) for n in ("1", "2")]
             with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
                 for thread in both:
@@ -640,7 +635,7 @@ class TestLandWaitsForATurn(Base):
     def setUp(self):
         super().setUp()
         self.now = 0.0
-        p = mock.patch.object(agent_loop, "turns", return_value=1); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(agent_loop, "limit", return_value=1); p.start(); self.addCleanup(p.stop)
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
         self.held = agent_loop.turn(self.fail)
         self.held.__enter__()
@@ -759,15 +754,17 @@ class TestTouchedTests(unittest.TestCase):
         git(repo, "add", "."); git(repo, "commit", "-q", "-m", "one")
         (repo / "scripts/lib/alpha.py").write_text("x = 2\n")
         git(repo, "commit", "-qam", "two")
-        self.assertEqual(["tests/test_a.py"], land_steps.validate_tests(repo, "HEAD~1"))
-        self.assertEqual([], land_steps.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
-        self.assertFalse(land_steps.changed_other_code(repo, "HEAD~1"), "python alone keeps the short run")
+        def short(base):
+            return land_steps.validate_tests(repo, land_steps.diff_paths(repo, base))
+        self.assertEqual(["tests/test_a.py"], short("HEAD~1"))
+        self.assertEqual([], short("HEAD"), "a diff that touches no test falls back to the full validation")
+        self.assertFalse(land_steps.other_code(land_steps.diff_paths(repo, "HEAD~1")), "python alone keeps the short run")
         (repo / "scripts/lib/alpha.py").write_text("x = 3\n")
         (repo / "page.js").write_text("a\n")
         git(repo, "add", "."); git(repo, "commit", "-qm", "three")
-        self.assertTrue(land_steps.changed_other_code(repo, "HEAD~1"), "a diff with page code runs the whole validation")
+        self.assertTrue(land_steps.other_code(land_steps.diff_paths(repo, "HEAD~1")), "a diff with page code runs the whole validation")
         (repo / "scripts/validate.sh").unlink()
-        self.assertEqual([], land_steps.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
+        self.assertEqual([], short("HEAD~1"), "a repo with another validation command runs it in full")
 
 
 class TestWorktreeAddOutsideARepo(unittest.TestCase):
@@ -878,8 +875,6 @@ class TestResumeWorktree(unittest.TestCase):
         log = io.StringIO()
         cmd_land.land(self.wt, "5", log, None)
         self.assertIn(kept, log.getvalue())
-
-
 
 
 class TestWorktreeRunsTheReposHooks(unittest.TestCase):
@@ -1016,8 +1011,6 @@ class TestAfterLandingStep(Base):
         self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
 
 
-
-
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
 MOVE_TESTS = """import unittest
 
@@ -1068,7 +1061,6 @@ class TestMovedTests(Base):
         self.assertEqual("", self.move({MOVE_TO: MOVE_TESTS}))
         git(self.wt, "reset", "-q", "--hard", "HEAD~1")
         self.assertEqual("", self.move({}))
-
 
 
 class CommitCheck(Base):
@@ -1318,12 +1310,6 @@ class TestStopGuards(CommitCheck):
         self.assertEqual(1, len(land_gate.weakened([(SUITE, 4, "+", f"x = 1  # {OR}", 0)], approved={SUITE})))
 
 
-
-
-
-
-
-
 GATE = "unittest.skip" + 'Unless(shutil.which("node"), "needs node")'
 IMPORTS = "import shutil\nimport unittest\n\n"
 GATED = f"{IMPORTS}\n@{GATE}\nclass TestA(unittest.TestCase):\n    def test_a(self):\n        pass\n\n\nclass TestB(unittest.TestCase):\n    @{GATE}\n    def test_b(self):\n        pass\n"
@@ -1335,14 +1321,14 @@ def _shared(name="needs_node", call=GATE):
 
 class TestCleanRebasesOntoTheLandingBranch(Base):
     def test_clean_rebases_a_stale_worktree_onto_the_engine_branch_stories_land_on(self):  # #1862
-        from lib import cmd_repo, health_standards, placement
+        from lib import cmd_repo, health_standards
         git(self.main, "checkout", "-q", "-B", "staging", "origin/main")
         (self.main / "c.txt").write_text("c"); git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Stage c (#2)")
         git(self.main, "push", "-q", "origin", "staging")  # staging holds a commit main does not, so a rebase onto main would not match
         stale = placement.Worktree(self.wt, "story/9", False, False, self.main)
         def clean(held):
             with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
-                    mock.patch.object(agent_loop, "default_branch", return_value="staging"), mock.patch("lib.gitfiles.default_branch", return_value="staging"), \
+                    mock.patch("lib.gitfiles.default_branch", return_value="staging"), \
                     mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
                     mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(land_steps, "prepare_worktree", return_value=[]), \
                     mock.patch.object(placement, "held_reason", return_value=held):
@@ -1378,7 +1364,7 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         self.body = "Files area: a.txt\nCreates: b.txt"  # b.txt is outside it, so the landing has a comment to post
         slug = "/".join(land_steps.backlog_setup.origin_owner_name(self.main)).lower()
         self.read = f"repos/{slug}"
-        p = mock.patch.object(land_steps, "gh"); self.sent = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(cmd_land.board_api, "gh_text"); self.sent = p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land, "_failed_checks", return_value=[]); p.start(); self.addCleanup(p.stop)  # these count the calls that comment
 
     def land_with(self, push):
@@ -1430,7 +1416,7 @@ class TestLandingWritesAreCounted(Base):
         REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())  # a comment and a label each record one write
         self.assertEqual(["gh", "api", "repos/o/r/issues/9/comments", "-f", "body=Landed."], self.sent.call_args.args[0])
         self.assertEqual(1, len(recorded_writes(self.home)))
-        land_steps.gh("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
+        cmd_land.board_api.gh_text("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
         self.assertEqual(2, len(recorded_writes(self.home)))
 
     def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
@@ -1441,7 +1427,6 @@ class TestLandingWritesAreCounted(Base):
                 REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())
                 self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
                 self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
-
 
 
 class PromoteBase(Base):
@@ -1586,10 +1571,10 @@ class TestPromote(PromoteBase):
                 self.assert_refused(said)
 
     def test_both_archive_tags_failing_or_a_repo_that_is_not_the_engine_moves_nothing(self):
-        tags = mock.patch.object(cmd_land, "_push", return_value=mock.Mock(returncode=1))
+        tags = mock.patch.object(cmd_land, "_push", return_value=mock.Mock(returncode=1, stdout="", stderr="remote: denied"))
         engine = mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=False)
         drain = mock.patch.object(cmd_land.run_lock, "active", return_value={"pid": 1})
-        for name, patch, said in (("tags", tags, "could not be pushed at main's old head"), ("engine", engine, "settings name none for this repo"),
+        for name, patch, said in (("tags", tags, "could not be pushed at main's old head, so main was not moved and nothing was promoted.\nremote: denied"), ("engine", engine, "settings name none for this repo"),
                                   ("drain", drain, "a drain is running")):
             with self.subTest(name), patch:
                 self.assert_refused(said, validations=int(name == "tags"))  # the tag push comes after the validation
@@ -1657,6 +1642,13 @@ class TestPromote(PromoteBase):
             code, out = quiet(cmd_land.promote, self.main)
         self.assertEqual(1, code)
         self.assertIn("drain is running", out)
+        self.assertEqual([], self.runs)
+        linked = self.root / "linked"  # a linked worktree is refused before the rehearsal, by promote and by rollback
+        git(self.main, "worktree", "add", "-q", "--detach", str(linked))
+        for run in (cmd_land.promote, cmd_land.rollback):
+            code, out = quiet(run, linked)
+            self.assertEqual(1, code)
+            self.assertIn(f"main checkout: {self.main.resolve()}", out)
         self.assertEqual([], self.runs)
 
     def test_promote_writes_one_commit_and_the_next_release_labels_only_its_own_story(self):

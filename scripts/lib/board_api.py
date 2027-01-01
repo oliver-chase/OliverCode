@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -338,7 +339,12 @@ def origin_owner_name(target: Path) -> tuple[str, str] | None:
 
 
 def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "Ready", fields: dict | None = None) -> int | None:
-    """Create the issue over REST and set its card's status (Ready unless told otherwise) and any other FIELDS. Returns its number, or None when it was not created."""
+    """Create the issue over REST and set its card's status (Ready unless told otherwise) and any other FIELDS. Returns its number, or None when it was not created.
+    A body that fails check_body for a new story goes on Backlog with one stderr line naming each missing part, so the fault it reports is kept."""
+    from check_story_format import check_body  # noqa: PLC0415 -- it loads modules that import this one
+    if missing := check_body(body, new=True):
+        status = "Backlog"
+        print(f"Story \"{title}\" is filed on Backlog because its body lacks: {'; '.join(part for part, _ in missing)}.", file=sys.stderr)
     done = gh(["-X", "POST", f"repos/{slug}/issues", "-f", f"title={title}", "-f", f"body={body}"])
     try:
         n = int(json.loads(done.stdout)["number"]) if done.returncode == 0 else None
@@ -354,6 +360,15 @@ def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "
 def gh_api(args, lane: str = ""):
     """One `gh api` call through gh_budget.run. A write is recorded in `lane`, else the environment's, and never refused."""
     return gh_budget.run(["api", *args], lane)
+
+
+def gh_text(*args: str) -> str | None:
+    """The output of one `gh api` REST call, which spends no GraphQL points; None when it fails or cannot run. A write is recorded, never refused."""
+    try:
+        done = gh_api(list(args))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def epic_state(slug: str, epic: int, gh=gh_api) -> str:

@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base, EveryStepDecides
-from _support import fake_health, git, looked, quiet, scratch_repo
+from _support import fake_health, git, quiet, scratch_repo
 from lib.cli import MIN_PYTHON, python_version
-from lib import failure_log, health_checks, health_standards, launchd, maintain, maintain_state, owner_queue, placement, repo_repair, repo_state
+from lib import failure_log, health_standards, launchd, maintain, maintain_state, owner_queue, placement, repo_repair, repo_state
 
 
 class TestReport(Base):
@@ -50,8 +50,13 @@ class TestReport(Base):
 
     def test_only_an_owner_decision_prints_with_its_recommendation(self):
         self.assertEqual("", quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[1])
-        out = quiet(maintain.report, [OUT], True)[1]
+        self.assertEqual("", quiet(maintain.report, [OUT], True)[1])  # no DECISION entry: logged once, never queued
+        self.assertEqual([], owner_queue.open_items())
+        self.assertEqual(1, failure_log.log_path().with_name("health-notes.log").read_text().count("placement: repo out of place"))
+        with mock.patch.object(maintain, "DECISION", {"placement": "permission"}):
+            out = quiet(maintain.report, [OUT], True)[1]
         self.assertEqual(f"{LINE}. Recommend: leave it until you have read it, since no safe change is known\n", out)
+        self.assertEqual([LINE], [i["step"] for i in owner_queue.open_items()])
 
 
 OUT = maintain.Problem("placement", "repo out of place: /x. move it")
@@ -72,9 +77,6 @@ class TestOwnerLines(Base):
             self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in owner_queue.open_items()])
             self.daily()
             self.assertEqual([], self.lines(), step)
-        owner_queue.add("maintain", "maintain suite: the removed clean-clone suite failed", decision="permission")
-        self.daily()  # suite no longer runs, so a leftover line of it closes
-        self.assertEqual([], self.lines())
         before = owner_queue.path().read_text()
         self.daily()
         self.assertEqual(before, owner_queue.path().read_text())
@@ -329,7 +331,7 @@ class TestTidy(Base):
         open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
         self.assertEqual([], open_steps)
         log = (self.home / "maintenance.log").read_text()
-        self.assertIn(f"[REPORTED] tidy: dirty: 1 unproven worktree(s)", log)
+        self.assertIn("[REPORTED] tidy: dirty: 1 unproven worktree(s)", log)
         self.assertIn(str(c), log)
         self.assertIn("[REPORTED] in use: 1 worktree(s) stay while in use:", log)
         self.assertIn(f"{a} (used in the last 2 hours", log)

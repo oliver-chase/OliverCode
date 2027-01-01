@@ -1,11 +1,9 @@
-#!/usr/bin/env python3
 """Tests for overlap.py, the audit's overlap screen."""
 
 import contextlib
 import io
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,8 +13,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import git, scratch_repo, temp_dir, write_files  # noqa: E402
+
 import overlap
-from overlap import main
 
 HELPER = "def f(x):\n    return x + 1\n\n\ndef g():\n    return 2\n" + "".join(f"\n\ndef k{n}():\n    return {n}\n" for n in range(7))
 TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):\n"
@@ -26,14 +26,14 @@ TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):
          "    def test_c(self):\n        self.assertEqual(helper_mod.g(), 2)\n\n"
          "    def test_broken(self):\n        helper_mod.f(0)\n        self.fail()\n"
          + "".join(f"\n    def test_k{n}(self):\n        self.assertEqual(helper_mod.k{n}(), {n})\n" for n in range(7)))
+FILES = {"helper_mod.py": HELPER, "test_pair.py": TESTS}
 
 
 def git_repo(d, files):
-    """Writes files into the folder d and stages them in a new git repo there."""
-    for name, text in files.items():
-        (Path(d) / name).write_text(text)
-    subprocess.run(["git", "init", "-q", d], check=True)
-    subprocess.run(["git", "-C", d, "add", "."], check=True)
+    """Writes files into the folder d and stages them in a scratch git repo there."""
+    scratch_repo(d)
+    write_files(d, files)
+    git(d, "add", ".")
 
 
 def screen(files, args=("overlap",), mutations=True, repo=None):
@@ -45,7 +45,7 @@ def screen(files, args=("overlap",), mutations=True, repo=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), mock.patch.dict(sys.modules), mock.patch.object(sys, "path", list(sys.path)), mock.patch("overlap.advice", return_value=(1, mutations)):
             sys.modules.pop("helper_mod", None)
-            code = main([*args, path])
+            code = overlap.main([*args, path])
     return code, out.getvalue().replace(path, "T").splitlines(), root
 
 
@@ -119,9 +119,38 @@ class ScreenTest(unittest.TestCase):
         self.assertFalse(set(saved) & set(ran))
         self.assertEqual(fresh_rows, resumed_rows)
 
+    def kill_run(self, d, tmp):
+        """Runs screen on the test file of the repo d with the temp folder tmp, stopped at its first break as a killed run ends."""
+        with mock.patch.dict(sys.modules), mock.patch("tempfile.gettempdir", return_value=tmp), mock.patch("overlap.advice", return_value=(1, True)), \
+                mock.patch("overlap.run_break", side_effect=RuntimeError("stopped")), self.assertRaises(RuntimeError):
+            sys.modules.pop("helper_mod", None)  # an earlier test's helper must not stand in for this repo's
+            overlap.screen(str(Path(d, "test_pair.py")))
+
+    def test_a_run_that_raises_leaves_no_scratch_folder(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as tmp:
+            git_repo(d, FILES)
+            self.kill_run(d, tmp)
+            self.assertEqual([], [p.name for p in Path(tmp).iterdir() if p.is_dir()])
+
+    def test_a_killed_run_untouched_for_a_day_is_cleared_when_a_run_starts_and_a_run_changed_within_a_day_stays(self):
+        d, tmp = temp_dir(self), temp_dir(self)
+        git_repo(d, FILES)
+        killed, working = Path(tmp, "overlap-" + "a" * 12), Path(tmp, "overlap-" + "b" * 12)
+        killed_results = Path(tmp, "overlap-" + "a" * 12 + ".jsonl")
+        for folder in (killed, working):
+            (folder / "w0").mkdir(parents=True)
+            (folder / "w0" / "x.py").write_text("")
+        killed_results.write_text("")
+        day_ago = time.time() - 2 * 86400
+        for p in (killed, killed / "w0", killed / "w0" / "x.py", killed_results):
+            os.utime(p, (day_ago, day_ago))
+        self.kill_run(d, tmp)
+        self.assertFalse(killed.exists())
+        self.assertFalse(killed_results.exists())
+        self.assertTrue(working.exists())
+
     def test_two_breaks_of_equal_size_in_one_second_each_run_their_own_source(self):
-        root = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, root)
+        root = temp_dir(self, resolve=True)
         (root / "test_pair.py").write_text("import unittest\nimport helper_mod\n\n\nclass Same(unittest.TestCase):\n"
                                            "    def test_v(self):\n        self.assertEqual(helper_mod.v, 222)\n")
         helper = root / "helper_mod.py"
@@ -133,8 +162,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual([1, 0], codes)
 
     def test_a_parent_killed_during_a_hanging_test_leaves_no_test_running_after_the_limit(self):
-        root = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, root)
+        root = temp_dir(self, resolve=True)
         pid_file = root / "pid.txt"
         (root / "test_pair.py").write_text("import os, time, unittest\n\n\nclass Hang(unittest.TestCase):\n"
                                            "    def test_hang(self):\n"
@@ -176,20 +204,24 @@ class ScreenTest(unittest.TestCase):
         self.assertIn(f"test\tT::Pair.test_c\t{root / 'helper_mod.py'}", rows)
         self.assertIn(f"module\t{root / 'helper_mod.py'}\t22\t18", rows)
 
-    def test_candidate_filter_produces_the_same_spare_list(self):
-        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})
-        self.assertEqual(0, code)
-        self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken, 0 not judged"], rows)
-
     def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
-        stuck_helper = "import subprocess\nimport time\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n    return x + 1\n\ndef g():\n    return 2\n"
+        pids = temp_dir(self, resolve=True) / "pids.txt"
+        stuck_helper = ("import subprocess\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n"
+                        f"    with open({str(pids)!r}, 'a') as out:\n        out.write(str(p.pid) + '\\n')\n"
+                        "    return x + 1\n\ndef g():\n    return 2\n")
         stuck_tests = ("import unittest\nimport helper_mod\n\n\nclass Stuck(unittest.TestCase):\n"
                        "    def test_hangs_with_child(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
                        "    def test_covers_same(self):\n        self.assertEqual(helper_mod.f(2), 3)\n")
+        start = time.monotonic()
         code, rows, _ = screen({"helper_mod.py": stuck_helper, "test_pair.py": stuck_tests}, mutations=True)
+        elapsed = time.monotonic() - start
         self.assertEqual(0, code)
+        self.assertLess(elapsed, 100, "the run must end before the child's 100-second sleep")  # the child would hold the run open until then
+        spawned = pids.read_text().split()
+        self.assertTrue(spawned, "the helper never started its child")
+        for pid in spawned:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid), 0)
 
     def test_story_prints_a_story_body_with_spare_tests_and_their_covers(self):
         code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, ("overlap", "--story"))

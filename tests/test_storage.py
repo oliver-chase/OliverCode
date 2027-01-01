@@ -5,14 +5,10 @@ import fcntl
 import json
 import os
 import subprocess
-import sys
 import time
 import unittest
-from pathlib import Path
 from unittest import mock
 
-for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
-    sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
 from lib import (  # noqa: E402
     failure_log, gitfiles, maintain, maintain_state, owner_queue,

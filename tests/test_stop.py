@@ -43,6 +43,15 @@ class TestStop(HomeCase):
         code, sent, _ = self.stop(lambda pid, sent: True)
         self.assertEqual((1, [(7001, signal.SIGTERM)]), (code, sent))
 
+    def test_a_run_another_user_owns_is_named_as_left_running_and_stop_does_not_crash(self):
+        with mock.patch.object(run_lock, "pid_alive", return_value=True):
+            run_lock.acquire("o/a", "drain a", time.time(), pid=7001)
+        with mock.patch.object(launchd, "supported", return_value=False), mock.patch.object(run_lock, "pid_alive", return_value=True), \
+                mock.patch.object(cmd_headsdown, "active", return_value={}), mock.patch.object(os, "kill", side_effect=PermissionError(1, "Operation not permitted")):
+            code, out = quiet(cmd_stop.command_stop, wait=0, sleep=lambda s: None, labels=[])
+        self.assertEqual(1, code)
+        self.assertIn("left running: process 7001", out)
+
 
 class TestRepoStop(HomeCase):
     def test_a_repo_stop_refuses_a_start_for_eight_hours_until_resume_with_that_repo(self):

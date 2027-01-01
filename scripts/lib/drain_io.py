@@ -11,13 +11,12 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 from lib import (agent_loop, board_api, brief, claims, failure_log, figures,
                  gh_budget, gitfiles, intake, land_gate, land_steps, limits, local_config, maintain_state, owner_queue,
-                 model, policy, repo_state, run_lock, saved_state, spend_record, standard, storage, validated)
+                 model, policy, repo_state, run_lock, saved_state, spend_record, storage, validated)
 from lib.open_issues import BODY_PRIORITY, fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move
 from lib.validate_gates import PROGRESS
@@ -62,14 +61,14 @@ def notify(text: str) -> None:
         pass
 
 
-AUDIT_SCRIPTS = OC_ROOT / "skills" / "audit" / "scripts"
-UNREAD = re.compile(r"^Unread:\s*(.*)$", re.I | re.M)  # the last line of a reader's reply: `Unread: none` or the files it did not finish
 HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back
 FINDING = "\n\nFinding:\n"
 REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log
 CALL_CAP, CAP_WAIT = "gh calls in the last minute, the cap", 60  # the per-minute read cap's text, and the seconds a comment read waits for it once
 JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it
 REFUSAL = re.compile(r"Landing refused(?:, so this story waits in Backlog)?: ([\w-]+)")
+CHECKED_LINES = ("Blocked by: none.", "Existing coverage checked: the drain found no open story that carries it. Second opinion skipped: the drain wrote this with no model call.",
+                 "Fit: the smallest change that meets the scenario.")  # the parts check_body asks of a new story that the drain's own filings share
 CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has
 MET = "the work was already met"  # the run log's reason for a story closed on its builder's report
@@ -239,7 +238,7 @@ class Io:
 
     def branch(self) -> str:
         """The repo's default branch, which every ancestry and count check reads."""
-        return agent_loop.default_branch(self.repo)
+        return gitfiles.default_branch(self.repo)
 
     def now(self) -> float:
         """The clock a drain's end time is compared with."""
@@ -259,7 +258,7 @@ class Io:
         shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
         if not agent_loop.is_engine_repo(self.repo):
             return ""
-        behind, state = repo_state.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
+        behind, state = repo_state.main_checkout_lag(OC_ROOT, fetch=True, branch=gitfiles.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
         if state == "unknown":
             return ""  # git could not read the checkout, so the condition is not shown cleared and an open line stays
         if state == "clean" and behind:
@@ -642,7 +641,7 @@ class Io:
 
     def holds(self, seconds: int) -> dict[int, set]:
         """{story: what held or landed it} in this repo's run-log rows of the last `seconds`."""
-        held, since = {}, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+        held, since = {}, failure_log.stamp(time.time() - seconds)
         for row in agent_loop.run_log_rows():
             story = re.fullmatch(r"story-(\d+)(-review)?", str(row.get("story")))
             if story and row.get("at", "") >= since and row.get("slug") == self.slug:
@@ -692,63 +691,6 @@ class Io:
                 finding = body.partition(FINDING)[2]
         return finding
 
-    def read_waves(self, worktree: Path) -> tuple[list[str], list[str]]:
-        """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start: the pending files split with audit_ledger.py --batches, one `sonnet` reader per batch, as many at once as load_guard.py allows.
-        shortcut: a refused load stops the waves instead of waiting five minutes, a later drain reads the rest."""
-        def tool(script: str, *args: str) -> subprocess.CompletedProcess:
-            return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True)
-        batches, cur = [], []
-        listed = tool("audit_ledger.py", str(worktree), "--batches", "3000")
-        if listed.returncode:
-            raise RuntimeError(f"audit_ledger.py --batches failed: {(listed.stdout + listed.stderr).strip()[-500:]}")
-        for line in listed.stdout.splitlines():
-            if line.startswith("# batch"):
-                cur = []
-                batches.append(cur)
-            elif line and not line.startswith("batches:"):
-                cur.append(line)
-        guide = AUDIT_SCRIPTS.parent / "references"
-
-        def read(files: list[str]) -> tuple[str, list[str]]:
-            prompt = (f"You are auditing one slice of this repo, line by line. Make no edits. Your files: {', '.join(files)}. Read every line of every file in full. "
-                      f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it.\n\n{standard.text('audit')}\n\n"
-                      "End your reply with one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
-            try:
-                reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet")
-            except (model.ModelError, OSError, subprocess.SubprocessError):
-                return "", files
-            text = (reply.get("text") or "").strip()
-            found = UNREAD.findall(text)
-            if reply.get("code", 0) or not text or not found:
-                return text, files
-            named = [f.strip() for f in found[-1].split(",") if f.strip() and f.strip().lower() != "none"]
-            if any(f not in files for f in named):  # a file named in another form cannot be matched, so the whole batch stays unread
-                return text, files
-            return text, [f for f in files if f in named]
-
-        texts, unread = [], []
-        while batches:
-            guard = tool("load_guard.py")
-            readers = int(m.group(1)) if guard.returncode == 0 and (m := re.search(r"readers: (\d+)", guard.stdout)) else 0
-            if not readers:
-                unread += [f for b in batches for f in b]
-                break
-            wave, batches = batches[:readers], batches[readers:]
-            with ThreadPoolExecutor(max_workers=len(wave)) as pool:
-                results = list(pool.map(read, wave))
-            for files, (text, left) in zip(wave, results):
-                texts.append(text)
-                unread += left
-                done = [f for f in files if f not in left]
-                if done:
-                    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as listing:
-                        listing.write("\n".join(done))
-                    try:
-                        tool("audit_ledger.py", str(worktree), "--mark", listing.name)
-                    finally:
-                        os.unlink(listing.name)
-        return texts, unread
-
     def build(self, issue: dict, worktree: Path, note: str) -> dict:
         """One headless builder session on the story: the brief holds the code the story names and the comments of the repo's own people, and the
         model is the one the brief names. No builder starts when the comments cannot be read."""
@@ -779,7 +721,8 @@ class Io:
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, land_steps.MERGE_NOTE.format(base=base, n=n)])
-            short = [] if land_steps.changed_other_code(cwd, base) else land_steps.validate_tests(cwd, base)  # page code needs the whole validation
+            changed = land_steps.diff_paths(cwd, base)
+            short = [] if land_steps.other_code(changed) else land_steps.validate_tests(cwd, changed)  # page code needs the whole validation
             code, tail = validate_twice(cwd, n, short)  # the landing runs the full suite once
             if code:
                 self.blame(tail, n)
@@ -1053,6 +996,7 @@ class Io:
             "```gherkin", f"Feature: Landing without RESULT {word}", "  Scenario: A story that was refused lands",
             f"    Given stories #{others[-1]} and #{n} were refused at landing with RESULT {word}",
             "    When a story with the same change is landed", f"    Then the landing does not refuse it with RESULT {word}", "```", "",
+            *CHECKED_LINES, "Repeatable: yes, for each landing refusal that stops two stories.", "Left out: fixing other refusals, because only this one holds these stories.", "",
             "Priority: P0. Size: S. Work type: Story.", f"Files area: {', '.join(area)}", *([f"Epic: #{epic}"] if epic else [])])
         if number := board_api.file_story(
                 self.slug, self.repo, f"Fix the repeated landing refusal: RESULT {word}", body,
@@ -1070,6 +1014,7 @@ class Io:
             f"**As the owner**, I want the blocked part of #{n} applied, so that its change is whole.", "",
             "```gherkin", f"Feature: Finishing #{n}", "  Scenario: The blocked part is applied",
             f"    Given #{n} landed without the part above", "    When the owner applies it", f"    Then the change of #{n} is whole", "```", "",
+            *CHECKED_LINES, "Repeatable: yes, for each landed story that leaves a part only the owner can apply.", "Left out: applying the part by a builder, because only the owner can.", "",
             "Priority: P0. Size: S. Work type: Story.", *([f"Epic: #{epic}"] if epic else [])])
         if number := board_api.file_story(self.slug, self.repo, f"Apply the blocked part of story #{n}", body, lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
             self.send_cards()
@@ -1118,7 +1063,7 @@ class Io:
 
     def claim_body(self, now: float) -> str:
         """The claim comment for time `now`."""
-        return log_action.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
+        return claims.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
 
     def refresh_claims(self, now: float | None = None) -> None:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
@@ -1129,7 +1074,7 @@ class Io:
                 if n not in self.claimed_at:  # released since the list was taken
                     continue
                 claims.write(self.slug, n, now, self.agent)
-            if now - posted < log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
+            if now - posted < claims.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
             log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
             self.claimed_at[n] = now

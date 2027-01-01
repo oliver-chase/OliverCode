@@ -47,14 +47,13 @@ class TestRunCli(unittest.TestCase):
 
     def test_no_api_key_is_read_or_passed(self):
         self.enterContext(mock.patch.object(model, "claude_dir", return_value=self.home))
-        owner = {"ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "y", "GH_TOKEN": "owner", "GITHUB_TOKEN": "owner"}
+        owner = {"GH_TOKEN": "owner", "GITHUB_TOKEN": "owner"}  # the sign-in keys are dropped in test_every_owner_sign_in_and_credential_path_stays_out_of_a_headless_call
         for saved, held in ((None, "no-builder-token"), ("limited\n", "limited")):
             if saved:
                 (self.home / model.TOKEN_FILE).write_text(saved)
             with mock.patch.dict(os.environ, owner):
                 run, _ = self.call()
             env, argv = run.call_args_list[0][1]["env"], run.call_args_list[0][0][0]
-            self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN"} & set(env))
             self.assertEqual(held, env["GH_TOKEN"])
             self.assertEqual(["claude", "-p", "--output-format"], argv[argv.index("claude"):][:3])
             self.assertNotIn("task", argv)

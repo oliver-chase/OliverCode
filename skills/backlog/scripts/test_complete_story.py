@@ -1,5 +1,4 @@
 """Test complete_story.py against fixtures and a fake gh runner. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import io
@@ -623,7 +622,7 @@ class MeasureReadback(unittest.TestCase):
 
     def test_readback_due_skips_an_issue_an_outsider_closed(self):
         """#3369: a self-closed issue with a crafted Measure line never reaches `readback`'s shell command, matching
-        close_epics's own own_people gate (log_action.own_people, OWN_PEOPLE)."""
+        close_epics's own own_people gate (claims.own_people, OWN_PEOPLE)."""
         due = [{"number": 8, "body": "Measure: command `touch /tmp/pwned` >= 0 by 2026-01-01", "author_association": "NONE"}]
         found = cs.readback_due("o/r", self.search_runner(due, {}), ["touch /tmp/pwned"], today="2026-06-01")
         self.assertEqual([], found)
@@ -651,6 +650,10 @@ class MeasureReadback(unittest.TestCase):
         self.assertEqual("unread", cs.readback(self.CFG, 5, body, ".", self.post))
         self.assertIn("could not be read", self.posted[0])
         self.assertNotIn("Measure readback:", self.posted[0])
+        posts = []
+        run = self.search_runner([], {5: [self.posted[0]]})
+        self.assertEqual("unread", cs.readback(self.CFG, 5, body, ".", lambda a: (posts.append(a), run(a))[1]))
+        self.assertFalse([a for a in posts if any(x.startswith("body=") for x in a)])
 
 
 class LogLandedBuilder(unittest.TestCase):
@@ -681,7 +684,7 @@ class LogLandedBuilder(unittest.TestCase):
         def runner(args):
             seen.append(args)
             return subprocess.CompletedProcess(args, 0, '{"permissions": {"push": true}}' if args == ["repos/o/r"] else "https://x/1", "")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+        with unittest.mock.patch.object(cs.gitfiles, "default_branch", return_value="main"):
             ok = cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", runner)
         return ok, (seen[-1][-3] if seen else "")
 
@@ -694,10 +697,10 @@ class LogLandedBuilder(unittest.TestCase):
 
     def test_a_mention_in_the_commit_body_refuses(self):
         root = self.make_repo("Do another thing (#8)\n\nFollows (#7) closely")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+        with unittest.mock.patch.object(cs.gitfiles, "default_branch", return_value="main"):
             self.assertFalse(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", lambda a: self.fail(f"posted {a}")))
 
     def test_no_commit_that_names_the_story_refuses(self):
         root = self.make_repo("Do another thing (#8)")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+        with unittest.mock.patch.object(cs.gitfiles, "default_branch", return_value="main"):
             self.assertFalse(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", lambda a: self.fail(f"posted {a}")))

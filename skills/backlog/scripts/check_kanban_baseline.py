@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 
 BASELINE_PATH = Path(__file__).resolve().parents[3] / "shared" / "kanban-baseline.json"
-sys.path.insert(0, str(BASELINE_PATH.parents[1] / "scripts" / "lib"))
-import gh_budget  # noqa: E402
+sys.path.insert(0, str(BASELINE_PATH.parents[1] / "scripts"))
+from lib import gh_budget  # noqa: E402
 
 SINGLE_SELECT = "ProjectV2SingleSelectField"
 NOT_VISIBLE = ("A board's built-in workflows, such as one that moves an item when a pull request merges, "

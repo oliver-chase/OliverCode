@@ -99,7 +99,7 @@ class ClaimAuthors(StateCase):
         return {"body": body, "author_association": who}
 
     def claim(self, who="OWNER", name="b1"):
-        return self.row(log_action.build_claim(name, datetime.fromtimestamp(self.NOW, timezone.utc)), who)
+        return self.row(claims.build_claim(name, datetime.fromtimestamp(self.NOW, timezone.utc)), who)
 
     def holders(self, *pages):
         """(what dispatch reads, what the drain reads) for a story whose comments fill these pages."""
@@ -114,7 +114,7 @@ class ClaimAuthors(StateCase):
         return claims.live("o/r", 5, {"comments": rows}, self.NOW), drained
 
     def test_an_own_people_claim_is_held_by_its_session(self):
-        for who in log_action.OWN_PEOPLE:
+        for who in claims.OWN_PEOPLE:
             with self.subTest(who=who):
                 for holder in self.holders([self.claim(who)]):
                     self.assertTrue(holder.startswith("claimed by b1 at "), holder)

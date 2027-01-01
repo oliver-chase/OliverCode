@@ -3,7 +3,6 @@ git call it runs on a story worktree, so a planted hook, filter or build script 
 import os
 import subprocess
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from _support import git, linked_worktree, load_script, scratch_repo, temp_dir
@@ -51,6 +50,17 @@ class TestSealedRepo(unittest.TestCase):
             self.assertEqual(sealed, gitfiles.sealed_repo(repo), repo)
 
 
+class TestUpstreamFallback(unittest.TestCase):
+    """upstream() with no upstream set names the default branch on origin."""
+
+    def test_a_master_checkout_without_an_upstream_falls_back_to_origin_master(self):
+        repo = scratch_repo(temp_dir(self) / "repo", branch="master", files={"a.txt": "a\n"})
+        git(repo, "update-ref", "refs/remotes/origin/master", "HEAD")
+        git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+        self.assertEqual("origin/master", gitfiles.upstream(repo))
+        self.assertEqual([], gitfiles.ahead_commits(repo))
+
+
 class TestRunSeals(unittest.TestCase):
     """run(): a sealed repo's command is rewritten by model.sealed before it runs; an unsealed repo's is not (#3686)."""
 
@@ -77,6 +87,9 @@ class TestRunSeals(unittest.TestCase):
         self.assertEqual(work, seen["cwd"])
         self.assertEqual(["git", "-C", str(work), "-c", "commit.gpgsign=false", "status", "--porcelain"], seen["command"])
         self.assertEqual({"SEALED": "1"}, ran.call_args.kwargs["env"])
+
+        with mock.patch.object(gitfiles.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 30)):
+            self.assertEqual("main", gitfiles.default_branch(repo))  # a git that times out is a failed row, not a crash
 
 
 class TestRunSealsLive(unittest.TestCase):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static scan for dangling skill and file references.
 
-Two dangling-reference checks run by default. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
+Four checks run by default, two of them dangling-reference checks. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
   - dangling-skill-reference (SKILL-REF-1): a skill named as a skill that resolves to no real
     skill. A removed or retitled sibling skill leaves exactly this behind.
   - dangling-file-reference (SKILL-FILE-REF-1): a backticked file name or run
@@ -126,7 +126,7 @@ def file_ref_scan(skill_dirs):
         held = [p for p in skill.rglob("*") if p.is_file()]
         names = {p.name for p in held}
         paths = {"/".join(p.relative_to(skill).parts) for p in held}
-        names |= {q.rsplit("/", 1)[-1] for q in paths}
+        allowed_roots = SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}
         for f in held:
             parts = f.relative_to(skill).parts
             if f.suffix != ".md" or f.name in ("DECISIONS.md", "README.md") or "tests" in parts:
@@ -145,7 +145,6 @@ def file_ref_scan(skill_dirs):
                     if any(c in token for c in bad_chars) or token.startswith(("http", "~", "/")):
                         continue
                     path_start = token.split("/", 1)[0] if "/" in token else None
-                    allowed_roots = SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}
                     if path_start is not None and path_start not in allowed_roots:
                         continue  # a path in the repo the skill works on
                     if "/" in token:
@@ -157,12 +156,12 @@ def file_ref_scan(skill_dirs):
     return dangling
 
 
-WEIGHT_SKIP_DIRS = {"__pycache__", "node_modules", ".git", "dist"}
+VCS_CACHE_BUILD_DIRS = {"__pycache__", "node_modules", ".git", "dist"}
 
 
 def skill_files(skill_dir):
     return [p for p in sorted(skill_dir.rglob("*"))
-            if p.is_file() and not (WEIGHT_SKIP_DIRS & set(p.relative_to(skill_dir).parts))
+            if p.is_file() and not (VCS_CACHE_BUILD_DIRS & set(p.relative_to(skill_dir).parts))
             and p.suffix != ".pyc"]
 
 

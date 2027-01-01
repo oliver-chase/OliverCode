@@ -47,7 +47,7 @@ class Voice(unittest.TestCase):
             (repo / "docs").mkdir(parents=True)
             gone = str(home / "gone.md")
             with mock.patch.dict(os.environ, {"HOME": tmp, "OLIVERCODE_VOICE_FILE": gone}, clear=True), \
-                    mock.patch.object(fleet_check, "load_local", return_value={"voiceFile": gone}):
+                    mock.patch("lib.local_config.load_local", return_value={"voiceFile": gone}):
                 self.assertFalse(REAL_VOICE_CONFIGURED(str(repo)))
                 (repo / "docs" / "VOICE.md").write_text("x\n")
                 self.assertTrue(REAL_VOICE_CONFIGURED(str(repo)))

@@ -26,11 +26,20 @@ class TestResetGuard(unittest.TestCase):
         self.assertEqual("", reset_guard.reason("git reset --hard origin/main", self.wt))
 
     def test_dirty_worktree_is_refused_and_names_the_safe_route(self):
+        self.assertEqual("", reset_guard.reason("git checkout -- .", self.wt))
+        self.assertEqual("", reset_guard.reason("git clean -fd", self.wt))
         (self.wt / "f").write_text("b\n", encoding="utf-8")
         why = reset_guard.reason("git reset --hard", self.wt)
         self.assertIn("uncommitted changes", why)
         self.assertIn("olivercode wip", why)
         self.assertNotIn("checkout", why)
+        for command in ("git checkout -- .", "git restore .", "git restore -W -S ."):
+            self.assertIn("uncommitted changes", reset_guard.reason(command, self.wt), command)
+        for command in ("git checkout -- f", "git restore --staged .", "git restore f", "git clean -fd"):
+            self.assertEqual("", reset_guard.reason(command, self.wt), command)
+        (self.wt / "new.txt").write_text("x\n", encoding="utf-8")
+        self.assertIn("olivercode wip", reset_guard.reason("git clean -fd", self.wt))
+        self.assertEqual("", reset_guard.reason("git clean -nd", self.wt))
 
     def test_git_dash_c_and_chained_commands_are_read(self):
         (self.wt / "f").write_text("b\n", encoding="utf-8")

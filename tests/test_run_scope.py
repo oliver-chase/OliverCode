@@ -64,7 +64,7 @@ class Building(FakeIo):
         run_scope.run(["bash", "scripts/validate.sh"])
 
 with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path.cwd()), mock.patch.object(cmd_drain, "backlog_config", return_value={{"repoOwner": "o", "repoName": "r"}}), \\
-        mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"), \\
+        mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), \\
         mock.patch.object(drain_io, "notify"):
     sys.exit(cmd_drain.command_drain(["r", "--foreground"], lambda repo, slug, parallel=None: Building([issue(1)])))
 """

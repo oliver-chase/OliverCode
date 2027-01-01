@@ -1,6 +1,4 @@
-"""Test live_check.py against a scratch installed checkout. No network and no gh.
-Run: python3 -m unittest test_live_check   (from this folder)
-"""
+"""Test live_check.py against a scratch installed checkout. No network and no gh."""
 import shutil
 import tempfile
 import sys
@@ -82,6 +80,15 @@ class LiveCheck(unittest.TestCase):
                     for entry in entries:
                         self.assertIn(f"hook entry {entry} {script}", proof)
                     settings.unlink()
+            with self.subTest("a merge commit that brings a hook script still needs its entry"):
+                base = self.git(oc, "rev-parse", "HEAD")
+                self.git(oc, "checkout", "-q", "-b", "side")
+                self.commit(oc, "scripts/hooks/wip_save.py", "y")
+                self.git(oc, "checkout", "-q", "-")
+                self.commit(oc, "other.txt", "z")
+                self.git(oc, "merge", "-q", "--no-ff", "-m", "merge", "side")
+                reason, _ = lc.live_check([self.git(oc, "rev-parse", "HEAD")], oc, settings=settings)
+                self.assertIn("wip_save.py is not in", reason)
 
         with self.subTest("a job story needs the job loaded and names its label"):
             oc = self.fresh_oc()
@@ -116,17 +123,26 @@ class LiveCheck(unittest.TestCase):
         self.assertIsNone(proof)
 
     def test_a_rewritten_commit_passes_only_when_the_checkout_holds_its_patch(self):
-        for holds_patch in (True, False):
-            with self.subTest(holds_patch=holds_patch):
+        for name, holds_patch in (("rewritten", True), ("different patch", False), ("merge, one side", False), ("merge, both sides", True)):
+            with self.subTest(name):
                 oc = self.fresh_oc()
-                c = self.commit(oc, "docs/a.md", "x")
-                self.git(oc, "reset", "-q", "--hard", "HEAD~1")
-                if holds_patch:
-                    (oc / "docs" / "a.md").write_text("x")
+                if name.startswith("merge"):
+                    self.git(oc, "checkout", "-q", "-b", "side")
+                    sides = [self.commit(oc, "docs/a.md", "a"), self.commit(oc, "docs/b.md", "b")]
+                    self.git(oc, "checkout", "-q", "main")
+                    self.git(oc, "checkout", "-q", "-b", "work")
+                    self.git(oc, "merge", "-q", "--no-ff", "-m", "merge", "side")
+                    c = self.git(oc, "rev-parse", "HEAD")
+                    self.git(oc, "checkout", "-q", "main")
+                    self.commit(oc, "docs/c.md", "c")  # a new parent, so each cherry-pick gets a new ID
+                    for side in sides[:1 if not holds_patch else 2]:
+                        self.git(oc, "cherry-pick", side)
                 else:
-                    (oc / "docs" / "a.md").write_text("y")
-                self.git(oc, "add", "."); self.git(oc, "commit", "-q", "-m", "rewritten")  # a new message gives a new commit ID
-                self.assertNotEqual(self.git(oc, "rev-parse", "HEAD"), c)
+                    c = self.commit(oc, "docs/a.md", "x")
+                    self.git(oc, "reset", "-q", "--hard", "HEAD~1")
+                    (oc / "docs" / "a.md").write_text("x" if holds_patch else "y")
+                    self.git(oc, "add", "."); self.git(oc, "commit", "-q", "-m", "rewritten")  # a new message gives a new commit ID
+                    self.assertNotEqual(self.git(oc, "rev-parse", "HEAD"), c)
                 reason, _ = lc.live_check([c], oc, update=lambda o: None)
                 self.assertEqual(reason is None, holds_patch)
                 if not holds_patch:

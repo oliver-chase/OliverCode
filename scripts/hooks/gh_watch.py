@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import gh_budget, gh_cost, policy  # noqa: E402
 from lib.policy import gh_steps, uses_gh  # noqa: E402
 from gh_guard import count_writes  # noqa: E402
-from session_check import failed_open  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402
 
 
 # Programs that only move between folders or read and print text, with the shell words that join them.

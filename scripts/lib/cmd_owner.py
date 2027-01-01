@@ -18,11 +18,11 @@ from lib.owner_queue import OWNER_DECISIONS, add, close, holds_secret, items, no
 USAGE = """Usage:
   olivercode owner add --session SID --step "TEXT" --decision KIND [--command "CMD" --error "ERROR"]
   olivercode owner add --session SID --step "TEXT" --decision KIND --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
-  (KIND is one of the owner decisions: release, permission, spending, deleting, public change, account change, outside write)
+  (KIND is one of the owner decisions: {kinds})
   olivercode owner list
   olivercode owner done ID|KIND [--answer "TEXT"]
   olivercode owner done ID --answer "TEXT" --allow-skip FILE   (approves one added skip in FILE for that question's story)
-  olivercode owner summary"""
+  olivercode owner summary""".replace("{kinds}", ", ".join(OWNER_DECISIONS))
 WEEK = timedelta(days=7)
 
 

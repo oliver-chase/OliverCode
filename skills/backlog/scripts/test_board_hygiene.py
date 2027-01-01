@@ -1,5 +1,4 @@
 """Test the sweep checks (status drift, required fields, duplicate cards, close gate), the REST reads and the config guards.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import copy
@@ -73,6 +72,8 @@ class Drift(unittest.TestCase):
         problems = bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], CONFIG)
         self.assertEqual(3, len(problems))
         self.assertEqual(3, len(bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], dict(CONFIG, repoOwner=CONFIG["repoOwner"].upper(), repoName=CONFIG["repoName"].upper()))), "case does not hide the repo")
+        no_repo = {"content": {"number": 1, "title": "t"}, "status": "In Progress"}  # a card with no repository counts as the config's own repo
+        self.assertEqual(3, len(bh.check_status_drift([no_repo, item(2, "Complete")], CONFIG)))
 
     def test_a_board_with_no_card_of_the_own_repo_still_lists_its_open_issues(self):
         elsewhere = item(1, "Backlog")
@@ -323,6 +324,10 @@ class ForkGuard(unittest.TestCase):
     def test_the_example_is_refused_as_a_live_config(self):
         example = Path(__file__).resolve().parents[3] / "shared" / "backlog-config.example.json"
         self.assertIn("closeGateFromIssue", json.loads(example.read_text(encoding="utf-8")))  # a key the close gate reads
+        base = json.loads((example.parent / "kanban-baseline.json").read_text(encoding="utf-8"))
+        shipped = {k: list(v["options"]) for k, v in json.loads(example.read_text(encoding="utf-8"))["fields"].items()}
+        self.assertEqual({"status": base["lanes"], **{k.replace(" ", "").lower(): v for k, v in base["fields"].items()}},
+                         {k.lower(): v for k, v in shipped.items()})  # the example lists the baseline's lanes and options
         with self.assertRaises(SystemExit) as raised:
             bh.load_config(example)
         self.assertIn("placeholder", str(raised.exception))

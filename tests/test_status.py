@@ -10,6 +10,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from unittest import mock
 
 from _support import HomeCase, temp_dir
@@ -34,6 +35,11 @@ class TestRunLog(unittest.TestCase):
             agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
             row = cmd_status.run_log()[-1]
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_the_clock_follows_the_timeZone_setting(self):
+        at = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc).timestamp()
+        with mock.patch.object(cmd_status.local_config, "zone", return_value=ZoneInfo("Asia/Tokyo")):
+            self.assertEqual("9:00 p.m. JST", cmd_status.clock(at, at))
 
 
 class TestRunnerAlive(unittest.TestCase):
@@ -131,7 +137,7 @@ class TestWhere(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # the run log is read from here
 
-    def where(self, argv, problem="", held=None, log=None, items=None):
+    def where(self, argv, problem="", held=None, log=None, items=None, alive=None):
         lines = []
         read = mock.patch.object(cmd_status.failure_log, "run_log_rows", return_value=log) if log is not None else contextlib.nullcontext()
         with read, mock.patch.object(cmd_status, "claims", return_value=held or {}), \
@@ -139,8 +145,14 @@ class TestWhere(unittest.TestCase):
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
                 mock.patch.object(cmd_status.owner_queue, "open_items", return_value=items if items is not None else [{"id": 4, "step": "Pick a name"}]), \
                 mock.patch("lib.drain_io.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
-            code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
+            code = cmd_status.command_where(argv, out=lines.append, alive=alive or (lambda: True))
         return code, lines
+
+    def test_where_asks_whether_the_run_is_alive_once(self):  # F31
+        asked = mock.Mock(return_value=True)
+        code, _ = self.where(["r"], alive=asked)
+        self.assertEqual(0, code)
+        asked.assert_called_once_with()
 
     def test_where_answers_in_one_read_and_json_carries_the_same_parts(self):
         code, lines = self.where(["r"], problem="Problem: hooks: stale")
@@ -343,6 +355,15 @@ class TestWhere(unittest.TestCase):
         self.assertEqual(0, code)
         run_line_text = "\n".join(lines)
         self.assertNotIn("Heads down:", run_line_text)
+
+    def test_the_banner_leads_with_the_state(self):
+        now = 10000.0
+        for building, lead, first in (([("Fix the drain heartbeat now please", now - 3000, now - 60)], "", "Running long: Fix the drain heartbeat now, 50 minutes."),
+                                      ([("Fix the drain", now - 600, now - cmd_status.STALL_MINUTES * 60)], "", "Stuck: Fix the drain,"),
+                                      ([("Fix the drain", now - 600, now - 60)], "Needs you: sign", "Needs you: sign Run"),
+                                      ([], "", "Working, nothing needs you.")):
+            with self.subTest(first):
+                self.assertTrue(cmd_status.banner(now, now - 600, (1, 2, 3), building, lead).startswith(first))
 
 
 class TestRunReport(unittest.TestCase):  # #1662

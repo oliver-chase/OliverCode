@@ -3,16 +3,13 @@
 import json
 import os
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, quiet, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-import claude_settings  # noqa: E402
-import cli  # noqa: E402
+from lib import claude_settings, cli  # noqa: E402
 
 
 LEGACY = "mcp__ccd_session_mgmt__archive_session"
@@ -256,6 +253,7 @@ class TestSettingsRemove(unittest.TestCase):
         link.unlink()
         link.symlink_to(root / "gone")  # the linked interpreter was removed: another is found for the same call
         self.assertEqual(f"python3.20 {script}", run())
+        self.assertIn(f"for n in {cli.NEWEST_PYTHON_MINOR} ", cmd)
 
     def test_install_runs_the_gh_watch_for_failed_shell_calls_too(self):
         hooks_dir = Path("/oc/scripts/hooks")

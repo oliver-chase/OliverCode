@@ -13,13 +13,13 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from lib import cli, model  # noqa: E402
+from lib import cli  # noqa: E402
 
 cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
+from lib import model  # noqa: E402
 from lib import board_mirror  # noqa: E402  one name per module, so state is not split
 from lib import gh_budget, gitfiles  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
-from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claims, placement  # noqa: E402
 import board_rest  # noqa: E402
@@ -27,7 +27,7 @@ from check_story_format import READBACK_MEASURE  # noqa: E402  the one Measure f
 import log_action  # noqa: E402
 from board_grooming import parse_action  # noqa: E402  one reader of action comments
 from live_check import installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate
-from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
+from log_action import commit_pushed, gh_api, write_refusal  # noqa: E402  one gh runner and write rule for the backlog scripts
 
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
         "itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}} "
@@ -70,9 +70,9 @@ def sub_issues(repo, story, runner):
 
 def log_landed_builder(story, root, config, runner=gh_api):
     """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
-    base = f"origin/{agent_loop.default_branch(root)}"
+    base = f"origin/{gitfiles.default_branch(root)}"
     found = gitfiles.run(root, "log", base, "--format=%h %s", "--fixed-strings", f"--grep=(#{story})").stdout.splitlines()
-    found = [line.split()[0] for line in found if f"(#{story})" in line.split(maxsplit=1)[-1]]  # the subject only, never the body
+    found = [line.split()[0] for line in found if not log_action.commit_names_story(line.split()[0], story, root)]
     if not found:
         return False
     files = gitfiles.run(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", found[0]).stdout.split()
@@ -121,7 +121,7 @@ def call(runner, args):
 
 def unlanded(story, root):
     """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None."""
-    base = f"origin/{agent_loop.default_branch(root)}"
+    base = f"origin/{gitfiles.default_branch(root)}"
     done = gitfiles.run(root, "rev-list", "--count", "--ignore-missing", f"refs/heads/story/{story}", f"refs/remotes/origin/story/{story}", f"^{base}")
     if done.returncode == 0 and done.stdout.strip() == "0":
         return None
@@ -367,7 +367,7 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
         print(f"complete_story: the epics of {repo} were not checked: {exc}", file=err)
         return []
     named = {i["number"]: {int(n) for slug, n in EPIC_REF.findall(i.get("body") or "") if slug.lower() in ("", repo.lower())} for i in issues}
-    epics = [i for i in issues if is_epic(i) and own_people(i) and not owner_gated(i)]
+    epics = [i for i in issues if is_epic(i) and claims.own_people(i) and not owner_gated(i)]
     closed, judged = [], set()
     while True:  # one more pass after each that closed an epic, since that may finish its parent
         before = len(closed)
@@ -451,7 +451,7 @@ def readback_due(repo, runner, listed=(), today=None):
             continue
         row = json.loads(line)
         number, body = row["number"], row["body"]
-        if not own_people(row):
+        if not claims.own_people(row):
             continue
         measure = measure_line(body)
         if not measure or measure[3] > today:
@@ -469,13 +469,17 @@ def readback_due(repo, runner, listed=(), today=None):
 
 def readback(cfg, number, body, root, runner):
     """Run #number's Measure source at `root`, post the result and return "met", "missed" or "unread". A failed read posts a retry
-    note and leaves no marker, so the next day's `readback_due` finds it due again."""
+    note once (not again while it is the newest own comment) and leaves no marker, so the next day's `readback_due` finds it due again."""
     repo = repo_name_guard.own_repo(cfg)
     kind, source, target, by = measure_line(body)
     value = read_source(kind, source, root)
     if value is None:
-        call(runner, [f"repos/{repo}/issues/{number}/comments", "-f",
-                      f"body=Measure: the {kind} `{source}` could not be read; retrying tomorrow."])
+        note = f"Measure: the {kind} `{source}` could not be read; retrying tomorrow."
+        comments, why = claims.own_comments(lambda a: runner(a[1:]), repo, number)
+        if why:
+            raise RuntimeError(" ".join(why.split()))
+        if not comments or (comments[-1].get("body") or "").strip() != note:
+            call(runner, [f"repos/{repo}/issues/{number}/comments", "-f", f"body={note}"])
         return "unread"
     met = value >= target
     comment = (f"Measure: the {kind} `{source}` read {value:g}, target {target:g} by {by}.\n\n"

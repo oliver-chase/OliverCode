@@ -1,8 +1,6 @@
 import json
-import subprocess
-import sys
 
-from _support import REPO_ROOT, RepoCase, git, load_script
+from _support import RepoCase, git, load_script, run_guard
 
 guard = load_script("scripts/hooks/commit_guard.py")
 
@@ -25,7 +23,7 @@ class TestCommitGuard(RepoCase):
 
     # Every way a session has tried to skip or redirect the gates, each refused in a repo whose gates run.
     SKIPS = (
-        "git commit --no-verify -m x", "git commit -n -m x", "git commit -nm x", "git commit -anm x",
+        "git commit --no-verify -m x", "git commit -n -m x", "git commit --no-verify --message x", "git commit -nm x", "git commit -anm x",
         "git commit --no-verif -m x", "git commit --no-ver -m x", "git commit --no-v -m x",  # any prefix git accepts
         'git commit -m "a; b" --no-verify', "git commit -m 'x | y' -n",
         "git commit --no-verify -m \"$(cat <<'EOF'\nsubject; body | more && done\nEOF\n)\"",
@@ -65,7 +63,7 @@ class TestCommitGuard(RepoCase):
         "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg git commit -m x", "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg bash -c 'git commit -m x'",
     )
     ALLOWED = (
-        'git add . && git commit -m "x"',
+        'git add . && git commit -m "x"', 'git commit --message "- renamed x"', 'git commit -m "- renamed x"',
         "git commit --no-edit -m x", "git commit --no-verify=1 -m x",  # git rejects a value on --no-verify
         "git -c alias.ci=commit ci -m x", "git -c alias.a=b -c alias.b=a a",  # a loop git refuses
         "git config core.hooksPath .githooks && git commit -m x",  # the fix the refusal recommends
@@ -103,11 +101,8 @@ class TestCommitGuard(RepoCase):
 
     def test_the_hook_prints_a_deny_decision(self):
         self.gates(point_git_at_them=False)
-        hook = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
         # A verb split by quoting (git "com""mit" -n -m x) still reaches commit_guard.
         for command in ("git commit -m x", 'git "com""mit" -n -m x'):
-            payload = json.dumps({"cwd": str(self.repo), "tool_input": {"command": command}})
-            out = subprocess.run([sys.executable, str(hook)], input=payload,
-                                 capture_output=True, text=True)
+            out = run_guard({"cwd": str(self.repo), "tool_input": {"command": command}})
             decision = json.loads(out.stdout)["hookSpecificOutput"]
             self.assertEqual((out.returncode, decision["permissionDecision"]), (0, "deny"), command)

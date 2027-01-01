@@ -90,6 +90,11 @@ def included_repos() -> list[str]:
     return [str(n) for n in load_local().get("includedRepos", []) if isinstance(n, str)]
 
 
+def excluded_repos() -> list[str]:
+    """The repo names the owner excluded with `olivercode repos`: excludedRepos in the local file."""
+    return [str(n) for n in load_local().get("excludedRepos", []) if isinstance(n, str)]
+
+
 def skills_root() -> Path | None:
     """The personal skills folder that health checks."""
     return _path(os.environ.get("OLIVERCODE_SKILLS_ROOT") or load_local().get("skillsRoot"))
@@ -183,18 +188,19 @@ def default_builders() -> int:
     return max(1, min(cores // 2, mem_gb - 4))
 
 
+def whole_number(saved) -> int | None:
+    """SAVED when it is a whole number from 1, else None (a bool, 0 or a word is none)."""
+    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else None
+
+
 def max_builders() -> int:
     """The builder limit a drain starts from: maxBuilders in the local file, else 4 at most."""
-    saved = setting("maxBuilders")
-    if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1:
-        return saved
-    return min(default_builders(), 4)
+    return whole_number(setting("maxBuilders")) or min(default_builders(), 4)
 
 
 def max_helpers() -> int:
     """How many helpers one chat runs at once: maxHelpers in the local file, else 1 (#1751)."""
-    saved = setting("maxHelpers")
-    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else 1
+    return whole_number(setting("maxHelpers")) or 1
 
 
 def audit_reader_limit() -> int:
@@ -275,6 +281,13 @@ def backlog_config(repo: Path) -> dict:
     if local.is_file():
         base = _overlay(base, json.loads(local.read_text(encoding="utf-8")))
     return base
+
+
+def main_checkout_config(cwd) -> Path | None:
+    """The docs/backlog-config.json of the main checkout of CWD's repo, None when it has none. A repo that keeps the file out of git has it only there."""
+    from lib import repo_state  # local: repo_state imports this module
+    main = repo_state.main_checkout(Path(cwd), own=True)
+    return main / BACKLOG_CONFIG if main and (main / BACKLOG_CONFIG).is_file() else None
 
 
 FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the install and hook sync it starts

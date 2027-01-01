@@ -2,9 +2,9 @@
 """The audit ledger: which files an audit already read, so the next audit reads only what changed.
 
 Usage:
-    audit_ledger.py [repo] --pending            # files new or changed since the ledger, then their count, total lines and the paths gone
+    audit_ledger.py [repo] --pending            # files new or changed since the ledger, then their count, total lines, the files left out and the paths gone
     audit_ledger.py [repo] --pending --all      # every tracked file, ignoring the ledger, for a read of everything
-    audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader (--all batches every file)
+    audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader (--all batches every file); its last line names the files left out
     audit_ledger.py [repo] --mark FILE          # record the files listed in FILE (one path per line) at HEAD; a file with uncommitted changes is refused, exit 1
     audit_ledger.py [repo] --mark FILE --findings N   # also add a run line with today's date and the finding count
     audit_ledger.py [repo] --reject FILE --claim TEXT        # remember a claim a fresh reader refuted, against FILE's current hash
@@ -20,18 +20,19 @@ import re
 import sys
 from pathlib import Path
 
-from _fleet import git, scan_root
+from _fleet import GitError, git, scan_root
+from portability import text_of
 
 LEDGER = "docs/AUDITED.txt"
 SKIP = (LEDGER,)
 
 
 def blobs(repo):
-    """{path: blob hash} for every file at HEAD."""
+    """{path: blob hash} for every file at HEAD. Raises GitError when git cannot list them, so a git fault is never read as nothing left to read."""
     out = {}
     # -z keeps a non-ASCII path as its real name; without it git prints an octal-quoted form
     # that a --mark listing of real names never matches.
-    for line in git(repo, "ls-tree", "-r", "-z", "HEAD").split("\0"):
+    for line in git(repo, "ls-tree", "-r", "-z", "HEAD", strict=True).split("\0"):
         if "\t" not in line:
             continue
         meta, path = line.split("\t", 1)
@@ -44,8 +45,10 @@ def _common_dir(path):
 
 
 def ledger_file(repo):
-    """The ledger's file. An audit run in a linked worktree of the target's repo, such as its story worktree, writes the
-    ledger there, so the record lands with the story and never dirties the installed checkout. Else it is the target's own."""
+    """The ledger's file. A target that is a linked worktree, such as a story's, keeps its own, whichever checkout the command started from,
+    and so does an audit run in a linked worktree of the target's repo: the record lands with the story and never dirties the installed checkout."""
+    if git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip() != _common_dir(repo):
+        return Path(repo) / LEDGER
     here = git(".", "rev-parse", "--show-toplevel").strip()
     if here and Path(here).resolve() != Path(repo).resolve() and _common_dir(here) == _common_dir(repo):
         return Path(here) / LEDGER
@@ -109,10 +112,31 @@ def write_ledger(repo, entries, run=None, extra=(), live=None):
                  + "".join(f"{h} {p}\n" for p, h in sorted(entries.items())), encoding="utf-8")
 
 
-def pending(repo, everything=False):
-    """The files new or changed since the ledger. `everything` ignores the ledger and lists every file."""
+def left_out_reason(repo, path):
+    """Why no reader can read this file as text, or None. A minified library is named by its name, a file with a zero byte by its bytes."""
+    if path.endswith((".min.js", ".min.css")):
+        return "minified"
+    f = Path(repo) / path
+    return "binary" if f.is_file() and text_of(f) is None else None
+
+
+def split(repo, everything=False):
+    """([paths], {path: reason}): the files new or changed since the ledger that a reader can read, then the ones it leaves out and why.
+    `everything` ignores the ledger and lists every file."""
     have, now = ({} if everything else read_ledger(repo)), blobs(repo)
-    return sorted(p for p, h in now.items() if have.get(p) != h)
+    rows, left = [], {}
+    for p in sorted(p for p, h in now.items() if have.get(p) != h):
+        why = left_out_reason(repo, p)
+        if why:
+            left[p] = why
+        else:
+            rows.append(p)
+    return rows, left
+
+
+def pending(repo, everything=False):
+    """The files new or changed since the ledger that a reader can read. `everything` ignores the ledger and lists every file."""
+    return split(repo, everything)[0]
 
 
 def line_count(repo, path):
@@ -147,11 +171,18 @@ def differs_from_head(repo):
     return set(p for p in git(repo, "diff", "--no-renames", "--name-only", "-z", "HEAD").split("\0") if p)
 
 
+def unmarkable(repo, paths):
+    """{path: why} for the listed paths `mark` will not record."""
+    now, dirty = blobs(repo), differs_from_head(repo)
+    return {p: "it is not at HEAD" if p not in now else "it has an uncommitted change" for p in paths if p not in now or p in dirty}
+
+
 def mark(repo, paths, findings=None, today=None):
     """Record each listed path that exists at HEAD and has no uncommitted change, and return how many were recorded. With `findings`,
     also add a run line holding today's date, the finding count and the number of files read."""
-    now, have, dirty = blobs(repo), read_ledger(repo), differs_from_head(repo)
-    recorded = [p for p in paths if p in now and p not in dirty]
+    now, have = blobs(repo), read_ledger(repo)
+    no = unmarkable(repo, paths)
+    recorded = [p for p in paths if p not in no]
     for p in recorded:
         have[p] = now[p]
     run = None
@@ -164,31 +195,36 @@ def mark(repo, paths, findings=None, today=None):
 def main(argv):
     args = argv[1:]
     repo = scan_root([a for i, a in enumerate(args) if not (a.startswith("--") or (i and args[i - 1] in ("--mark", "--findings", "--batches", "--reject", "--check-claim", "--claim")))], Path("."))
+    everything = "--all" in args
     if "--pending" in args:
-        everything = "--all" in args
-        rows = pending(repo, everything)
+        rows, left = split(repo, everything)
         lines = sum(line_count(repo, p) for p in rows)
         print("\n".join(rows))
         total = len(blobs(repo))
         note = " (--all: ignored the ledger)" if everything else ("" if read_ledger(repo) else " (no ledger yet: a full audit)")
         print(f"pending: {len(rows)} of {total} files, {lines} lines{note}")
+        for p, why in left.items():
+            print(f"left out: {p} ({why})")
         for p in gone(repo):
             print(f"gone since the audit: {p}")
         return 0
     if "--batches" in args:
         size = int(args[args.index("--batches") + 1])
-        found = batches(repo, size, "--all" in args)
+        found = batches(repo, size, everything)
         for i, (paths, n) in enumerate(found, 1):
             print(f"# batch {i}: {len(paths)} files, {n} lines")
             print("\n".join(paths))
-        print(f"batches: {len(found)} of about {size} lines, {sum(len(b) for b, _ in found)} files, {sum(n for _, n in found)} lines")
+        left = ", ".join(f"{p} ({why})" for p, why in split(repo, everything)[1].items())
+        print(f"batches: {len(found)} of about {size} lines, {sum(len(b) for b, _ in found)} files, {sum(n for _, n in found)} lines"
+              + (f"; left out: {left}" if left else ""))
         return 0
     if "--mark" in args:
         # One path per line: a path may hold spaces, such as "01 - Skills/a/SKILL.md".
         listing = [l.strip() for l in Path(args[args.index("--mark") + 1]).read_text(encoding="utf-8").splitlines() if l.strip()]
         findings = args[args.index("--findings") + 1] if "--findings" in args else None
         print(f"marked {mark(repo, listing, findings=findings)} file(s)")
-        stale = [p for p in listing if p in differs_from_head(repo)]
+        dirty = differs_from_head(repo)
+        stale = [p for p in listing if p in dirty]
         for p in stale:
             print(f"{p}: commit it first, then mark")
         return 1 if stale else 0

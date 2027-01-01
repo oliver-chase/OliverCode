@@ -25,7 +25,7 @@ Controls: Save button saves the name, Cancel button closes the screen
 
 A `Discovery:` line is an inline brief: what was searched, the options considered and the recommendation. A `Creates:` line, a size of M or more, an epic work type, or a repair of a function repaired in the last 30 days needs one, with its `Measure:`, `Options considered:` and, for a new file, `Existing candidates:` lines. An ask that earns the role read (`SKILL.md`, "File a story or epic", step 2 and step 3) also names on that line the decision brief comment the role read posted, once the story is filed; a story with no role read names no comment.
 
-A `Measure:` line takes one of two forms. `Measure: command `CMD` >= N by YYYY-MM-DD` or `Measure: file PATH >= N by YYYY-MM-DD` is read back by the daily maintain run once the date passes: it posts the value and `Measure readback: met.` or `missed.`, and a miss reaches the owner queue. The run executes the command unattended with `shell=True` in the checkout, and only when the issue's author is the owner or a collaborator and the command text is listed in the repo's `docs/backlog-config.json` under `measureCommands`; an unlisted command is reported and never run. The prose form `Measure: <metric>, from <source>, over <N> days, target <value>` passes the filing check and is read by a person.
+A `Measure:` line takes one of two forms. `Measure: command `CMD` >= N by YYYY-MM-DD` or `Measure: file PATH >= N by YYYY-MM-DD` is read back by the daily maintain run once the date passes: it posts the value and `Measure readback: met.` or `missed.`, and a miss reaches the owner queue. The run executes the command unattended with `shell=True` in the checkout, and only when the issue's author is the owner or a collaborator and the command text is listed in the repo's `docs/backlog-config.json` under `measureCommands` (explained in `shared/backlog-config.example.json`); an unlisted command is reported and never run. The prose form `Measure: <metric>, from <source>, over <N> days, target <value>` passes the filing check and is read by a person.
 
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 
@@ -98,6 +98,12 @@ Feature: Backups that watch themselves
 3. Test a restore every month
 
 Priority: P1. Size: M. Work type: Epic.
+
+Discovery: the plan is one alert path for every backup job: a search of the repo found no job that reads an exit status, so one shared alert serves all of them.
+
+Options considered: one alert per backup job, versus one shared alert path every job calls on a non-zero exit; the shared path was picked because a fix lands in one place.
+
+Measure: backups with a same-day owner alert on failure, from the alert log, over 30 days, target 100%.
 ````
 
 ## A job over size M

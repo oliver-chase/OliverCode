@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +61,22 @@ class TestValidationCommand(unittest.TestCase):
         self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))
         (repo / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
         self.assertEqual(["npm", "run", "verify"], agent_loop.validation_command(repo))
+
+    def test_a_declared_kind_falls_back_only_when_the_repo_names_no_command_of_its_own(self):  # #2948
+        repo = temp_dir(self)
+        (repo / ".olivercode").mkdir()
+        (repo / ".olivercode" / "policy.json").write_text(json.dumps({"kind": "skills"}))
+        self.assertIsNone(agent_loop.validation_command(repo))  # no skills folder, no .githooks/pre-commit: nothing to run
+        (repo / "skills" / "a").mkdir(parents=True)
+        (repo / "skills" / "a" / "SKILL.md").write_text("---\nname: a\ndescription: x\n---\n")
+        fallback = agent_loop.validation_command(repo)
+        self.assertEqual([sys.executable], fallback[:1])
+        self.assertIn("check_skill_structure.py", fallback[1])
+        (repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
+        (repo / "CLAUDE.md").write_text("Run `npm run check` before every commit.\n")
+        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))  # the repo's own command wins
+        repo_with_validation(self, "#!/usr/bin/env bash\nexit 0\n", repo)
+        self.assertEqual(["bash", "scripts/validate.sh"], agent_loop.validation_command(repo))
 
 class TestValidateOnce(unittest.TestCase):
     """The runner's pass is recorded so land never repeats it."""
@@ -197,7 +214,7 @@ class TestValidationTurns(unittest.TestCase):
     def setUp(self):
         self.repo, self.home, self.said, self.now = repo_with_validation(self, f'test -n "${agent_loop.TURN_MARK}"\n'), temp_dir(self), [], 0.0
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
-        self.enterContext(mock.patch.object(agent_loop, "turns", return_value=1))
+        self.enterContext(mock.patch.object(agent_loop, "limit", side_effect=lambda name: 1 if name == "validationTurns" else limits.limit(name)))
         self.enterContext(mock.patch.object(agent_loop, "_tune"))
         self.enterContext(mock.patch.object(agent_loop.validated, "record"))
         self.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))  # these turn tests are not about sandboxing (#3684)
@@ -272,7 +289,7 @@ class TestValidationTurns(unittest.TestCase):
         self.assertEqual(1, said.count("\n"))  # said once, not on every pause
 
     def test_two_turns_run_together_and_the_third_waits_holding_one_each(self):
-        with mock.patch.object(agent_loop, "turns", return_value=2):
+        with mock.patch.object(agent_loop, "limit", return_value=2):
             first = self.hold()
             self.hold()
             with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _, release):
@@ -330,7 +347,7 @@ class TestTurnCount(unittest.TestCase):
             pins = ((3, 3), (1, 1), (4, 4), (0, 1), (6, 6), (True, 1), ("3", 1), (None, 1))
             for pinned, expected in pins:  # a value that does not fit is unset
                 with self.subTest(pinned=pinned), mock.patch.object(limits, "setting", return_value=pinned):
-                    self.assertEqual(expected, agent_loop.turns())
+                    self.assertEqual(expected, agent_loop.limit("validationTurns"))
 
 class TestTurnGrowth(unittest.TestCase):
     """An unpinned limit starts at 1, rises one step after 2 minutes of room up to its ceiling,
@@ -351,21 +368,21 @@ class TestTurnGrowth(unittest.TestCase):
         self.enterContext(mock.patch.object(agent_loop.time, "time", wall))
         chrome = [("Chrome", 900.0, False)]
         busy = self.enterContext(mock.patch.object(agent_loop, "processes", return_value=chrome))
-        self.assertEqual((1, 3), (agent_loop.turns(), agent_loop.builders()))  # a pin
+        self.assertEqual((1, 3), (agent_loop.limit("validationTurns"), agent_loop.builders()))  # a pin
         calm = agent_loop._tune(None)
         clock.return_value += agent_loop.GROW_AFTER - 1
         calm = agent_loop._tune(calm)
-        self.assertEqual(1, agent_loop.turns())  # not yet 2 minutes
+        self.assertEqual(1, agent_loop.limit("validationTurns"))  # not yet 2 minutes
         for expected in (2, 3, 3):  # the saved maxBuilders of 3 is the ceiling
             clock.return_value += agent_loop.GROW_AFTER
             calm = agent_loop._tune(calm)
-            self.assertEqual(expected, agent_loop.turns())
+            self.assertEqual(expected, agent_loop.limit("validationTurns"))
         self.assertEqual(6, agent_loop.builders())  # the pin rose a step each time, past 4
         load.return_value = (9.0, 0, 0)
         busy.return_value = [("python3", 800.0, True)]
         clock.return_value += agent_loop.GROW_AFTER
         calm = agent_loop._tune(calm)
-        both = (agent_loop.turns(), agent_loop.builders())
+        both = (agent_loop.limit("validationTurns"), agent_loop.builders())
         self.assertEqual((3, 7), both)  # OliverCode's own load cuts nothing and holds no rise
         mixed = [*chrome, *chrome, ("python3", 50.0, True)]
         busy.return_value = mixed
@@ -375,19 +392,19 @@ class TestTurnGrowth(unittest.TestCase):
         self.assertEqual(7, agent_loop.builders())
         busy.return_value = chrome
         self.assertIs(False, agent_loop._tune(calm))
-        self.assertEqual((2, 6), (agent_loop.turns(), agent_loop.builders()))
+        self.assertEqual((2, 6), (agent_loop.limit("validationTurns"), agent_loop.builders()))
         for dropped in (False, "hard"):  # one step for the whole overload
             busy.return_value = mixed  # OliverCode among the busiest, others still above the cores
             calm = agent_loop._tune(dropped)
             busy.return_value = chrome
             agent_loop._tune(calm)
-            self.assertEqual((2, 6), (agent_loop.turns(), agent_loop.builders()))
+            self.assertEqual((2, 6), (agent_loop.limit("validationTurns"), agent_loop.builders()))
         for _ in range(4):  # separate overloads
             agent_loop._tune(None)
         self.assertEqual(3, agent_loop.builders())  # load stops at the pin
         pressure.return_value = (2, "", 0)  # memory pressure at warning, after a load drop
         agent_loop._tune(False)
-        self.assertEqual((1, 2), (agent_loop.turns(), agent_loop.builders()))  # under the pin
+        self.assertEqual((1, 2), (agent_loop.limit("validationTurns"), agent_loop.builders()))  # under the pin
         for name in ("validationTurns", "maxBuilders"):  # the next overload, seen by three processes within a minute, costs one step in all
             agent_loop.saved_state.write(limits.state_file(), {**agent_loop.saved_state.read(limits.state_file()), name: {"start": limits.start_of(name), "level": 3, "why": ""}})
         wall.side_effect, wall.return_value = None, 2e9
@@ -406,8 +423,6 @@ class TestTurnGrowth(unittest.TestCase):
         self.assertEqual(3, agent_loop.builders())
 
 class TestEasedLoad(unittest.TestCase):
-    pass
-
     def test_the_builds_own_overload_lowers_its_processes_holds_starts_and_puts_them_back_within_the_cores(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         load = mock.Mock(return_value=(13.0, 0, 0))
@@ -494,11 +509,23 @@ class TestExitOne(unittest.TestCase):
                 self.assertEqual(["sess"] * resumed, run.resumes[1:1 + resumed])
                 self.assertEqual(1, len(checks))
         for config, want in (('{"sandboxCheck": "false"}', ["false"]), ("{}", []), ("not json", [])):  # the command comes from the default branch, and a repo naming none runs nothing
-            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
+            with mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
                 self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo)))
                 self.assertEqual("origin/main:docs/backlog-config.json", shown.call_args.args[-1])
+        with tempfile.TemporaryDirectory() as tmp:  # a board file git ignores is read from the main checkout, never from the worktree
+            main, tree = Path(tmp) / "main", Path(tmp) / "tree"
+            for root, app in ((main, "main-app"), (tree, "tree-app")):
+                (root / "docs").mkdir(parents=True)
+                (root / "docs" / "backlog-config.json").write_text('{"screenApp": "%s"}' % app)
+            done = lambda out, code: agent_loop.subprocess.CompletedProcess([], code, out, "")
+            git = lambda cwd, *args, **kw: done("", 1) if args[0] == "show" else done("", 0) if args[0] == "check-ignore" else done(f"{main / '.git'}\n", 0)
+            with mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", side_effect=git):
+                self.assertEqual("main-app", agent_loop.default_branch_config(str(tree), "screenApp"))
+            git = lambda cwd, *args, **kw: done("", 1) if args[0] in ("show", "check-ignore") else done(f"{main / '.git'}\n", 0)  # tracked or not: no ignore, no read
+            with mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", side_effect=git):
+                self.assertIsNone(agent_loop.default_branch_config(str(tree), "screenApp"))
         for story, want in (("Screens: a.png, b/c.png", ["run", "a.png", "b/c.png"]), ("Screens: none, because no screen", []), ("no line", [])):  # "{screens}" takes the named drawings and a story naming none skips the check
-            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, '{"sandboxCheck": "run {screens}"}', "")):
+            with mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, '{"sandboxCheck": "run {screens}"}', "")):
                 self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo), story))
         with mock.patch.object(agent_loop, "sandbox_check_command", return_value=["false"]):
             self.assertIn("`false` exited", agent_loop.sandbox_check(str(self.repo)))
@@ -1398,7 +1425,8 @@ class TestLoop(unittest.TestCase):
         for line, code, value in (('And `grep -c "log could not be read" f.py` finds one match', 0, None), ('And `grep -c "phrase" f.py` finds no match', 1, None),
                                   ('Then `grep -c "^## Upward imports" docs/SYSTEM-MAP.md` prints 0', 1, "0"), ('Then `grep -c "x" f.py` count is 0', 1, "0"),
                                   ('Then `grep -c "x" f.py` exits 0', 0, None), ('Then `grep -c "x" f.py` exit code is 0', 0, None), ('Then `grep -c "x" f.py` returns 0', 0, None),
-                                  ('Then `grep -c "x" f.py` prints 10', 0, "10"), ('Then `grep -c "x" f.py` count is 100', 0, "100"), ('Then `wc -l f.py` count is 0', None, "0")):
+                                  ('Then `grep -c "x" f.py` prints 10', 0, "10"), ('Then `grep -c "x" f.py` count is 100', 0, "100"), ('Then `wc -l f.py` count is 0', None, "0"),
+                                  ('Then `grep -c "x" f.py` shows the AI is told never to open it', 0, None), ('Then `grep -c "x" f.py` finds nothing', 1, None)):
             self.assertEqual([(line.split("`")[1], code, value)], agent_loop.named_checks(line))
 
     def test_a_story_with_no_reader_is_held_by_a_failing_check_and_lands_when_they_pass(self):

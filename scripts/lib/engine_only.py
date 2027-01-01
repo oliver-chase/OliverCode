@@ -1,5 +1,5 @@
 """An OliverCode clone is engine only: personal files (this machine's config, local memory, a story or queue item, or a file naming another of the owner's repos) are refused at commit and failed by validation.
-The commit gate runs this module through docs/SUITE-CHECKS.json on the staged files and on the whole checkout, and those files live in a private repo."""
+The commit gate runs this module through docs/SUITE-CHECKS.json on the staged files, validation runs it on the whole checkout, and those files live in a private repo."""
 
 from __future__ import annotations
 
@@ -29,7 +29,12 @@ def _names_fleet(pattern, text: str) -> bool:
     return any(m.group(0).rstrip("/").split("/")[-2].lower() not in SAMPLE_OWNERS for m in pattern.finditer(text))
 
 
-def personal_findings(root: Path, paths: list[str]) -> list[str]:
+def _read_tree(root: Path, rel: str) -> str:
+    path = root / rel
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def personal_findings(root: Path, paths: list[str], read=_read) -> list[str]:
     """One line per personal file among PATHS: the file, why it is personal and the fix."""
     names = fleet_names()
     pattern = name_pattern(names) if names else None
@@ -40,7 +45,7 @@ def personal_findings(root: Path, paths: list[str]) -> list[str]:
             continue
         if any(fnmatch.fnmatch(rel, g) for g in PERSONAL_GLOBS) and not rel.endswith(".example.json"):
             why = "is personal to one owner"
-        elif pattern and (_names_fleet(pattern, rel) or _names_fleet(pattern, _read(root, rel))):
+        elif pattern and (_names_fleet(pattern, rel) or _names_fleet(pattern, read(root, rel))):
             why = "names a fleet repo"
         else:
             continue
@@ -49,9 +54,12 @@ def personal_findings(root: Path, paths: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """The commit gate: refuse the staged files named in ARGV that are personal."""
+    """Refuse the personal files: the staged files the commit gate names in ARGV, or with none every tracked file, read from disk."""
     root = Path.cwd()
-    found = personal_findings(root, argv)
+    if argv:
+        found = personal_findings(root, argv)
+    else:
+        found = personal_findings(root, gitfiles.out(root, "ls-files", "-z").strip("\0").split("\0"), _read_tree)
     for line in found:
         print(f"BLOCKED: {line}")
     return 1 if found else 0

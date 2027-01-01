@@ -3,7 +3,6 @@
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -12,11 +11,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files  # noqa: E402
+from _support import access, commit_paths, git, quiet, recorded_writes, scratch_repo, temp_dir, write_files  # noqa: E402
 
-from lib import backlog_setup, board_api, failure_log, intake, maintain, owner_queue  # noqa: E402
-import batch_project  # noqa: E402
-from check_story_format import check_body  # noqa: E402
+from lib import backlog_setup, board_api, failure_log, intake, maintain  # noqa: E402
 
 
 class TestSizeAndPriority(unittest.TestCase):
@@ -94,7 +91,7 @@ class TestFit(unittest.TestCase):
         fetch.assert_called_once_with("fork/OliverCode")
 
     def test_files_area_reads_each_form_of_path_and_in_area_takes_the_listed_ones_and_every_test_file(self):  # #1680, #1748
-        spaced = "Operations Vault/01 - Skills/scripts/validate.sh"
+        spaced = "Example Vault/01 - Skills/scripts/validate.sh"
         for text, want in (("Files area: .env.example, .github/workflows/ci.yml\n", [".env.example", ".github/workflows/ci.yml"]),  # dot paths keep their dot
                            ("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n", [".env.example", ".github/workflows/ci.yml", ".env"]),
                            (f"Files area: `{spaced}`, README.md\n", [spaced, "README.md"]),  # a backticked path with spaces is one entry
@@ -104,7 +101,7 @@ class TestFit(unittest.TestCase):
         # a test file never counts as scope creep: a module's test often has another name (cmd_status.py is tested in test_status.py) or covers a neighbour
         # (the weakened-test check still guards it), and an unlisted code file is outside
         area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
-        for path, held, want in ((spaced, [spaced, "README.md"], True), ("Operations Vault/other.sh", [spaced, "README.md"], False),
+        for path, held, want in ((spaced, [spaced, "README.md"], True), ("Example Vault/other.sh", [spaced, "README.md"], False),
                                  *((p, area, True) for p in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
                                                              "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py",
                                                              "src/test/java/FooTest.java", "spec/foo_spec.rb", "Tests/FooTests.cs", "tests/FooTest.php")),
@@ -198,7 +195,7 @@ class TestFailedCiRun(unittest.TestCase):
         def failed(rows, runs):
             listed = [{"id": n, "event": event, "conclusion": result} for n, (event, result) in enumerate(rows)]
             gh = lambda args: mock.Mock(returncode=0, stdout=json.dumps({"workflow_runs": listed}))
-            return intake.failed_ci_run("o/r", gh, runs=runs).get("id")
+            return intake.failed_ci_run("o/r", gh, "main", runs=runs).get("id")
         for event in ("pull_request", "pull_request_target", "schedule"):
             with self.subTest(event=event):
                 self.assertIsNone(failed([(event, "failure"), ("push", "success")], 1))  # bug intake

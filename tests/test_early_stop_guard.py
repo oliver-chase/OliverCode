@@ -203,6 +203,10 @@ class EarlyStopGuard(unittest.TestCase):
         self.assertIn("map, read, file, report", out.get("reason", ""))
         self.assertIn("findings.py LEDGER step", out.get("reason", ""))
         self.assertTrue(audit.is_open("sess-1"))
+        run = [tool("Bash", {"command": "python3 skills/audit/scripts/audit.py run . --session sess-1", "run_in_background": True}),
+               result("Command running in background with ID: au1")]
+        self.assertFalse(self.blocks(user("x"), *run, SUMMARY))  # the running audit command closes the audit itself
+        self.assertTrue(self.blocks(user("x"), *run, user("<task-notification><task-id>au1</task-id></task-notification>"), SUMMARY))
 
     def test_an_open_audit_still_allows_a_stop_that_asks_the_owner_a_question(self):
         audit.open_audit("sess-1")
@@ -254,7 +258,15 @@ class EarlyStopGuard(unittest.TestCase):
         for bad in ("  ", "password: hunter2xyz"):
             self.assertEqual(run("add", bad)[0], 1, bad)
         self.assertEqual(cmd_found.open_items(), [])
+        lock = cmd_found.path().with_name("found.jsonl.lock")
+        lock.mkdir()  # the sandbox's refusal: the lock file cannot be created
+        code, out = run("add", "a bug")
+        lock.rmdir()
+        self.assertEqual((code, cmd_found.open_items()), (1, []))  # refused, and nothing was written
+        self.assertIn('"Found:" line in your report is saved by the run', out)
         self.assertEqual(run("add", "a bug")[0], 0)
+        code, out = run("add", "a bug")  # the same words again
+        self.assertEqual((code, out.strip(), len(cmd_found.open_items())), (0, "That finding is already on the list.", 1))
         for argv in (("done", "1"), ("done", "1", "--story", "5", "--reason", "x"), ("done", "1", "--story", "x"), ("done", "1", "--reason", " "), ("done", "9", "--story", "5")):
             self.assertEqual(run(*argv)[0], 1, argv)
         self.assertIn("a bug", run("list")[1])

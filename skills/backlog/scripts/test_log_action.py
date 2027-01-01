@@ -1,5 +1,4 @@
 """Test the action logger with an injected gh runner. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import io
 import json
@@ -133,12 +132,20 @@ class LogAction(unittest.TestCase):
             other = git(tmp, "rev-parse", "HEAD").stdout.strip()
             git(tmp, "commit", "--allow-empty", "-qm", "Fix this thing (#5)")
             mine = git(tmp, "rev-parse", "HEAD").stdout.strip()
-            self.assertIn("does not name #5", la.commit_names_story(other, 5, tmp))
+            git(tmp, "commit", "--allow-empty", "-qm", "Fix the third thing (#6)", "-m", "follows (#5)")
+            body = git(tmp, "rev-parse", "HEAD").stdout.strip()
+            git(tmp, "commit", "--allow-empty", "-qm", "Sync other/repo#5")
+            foreign = git(tmp, "rev-parse", "HEAD").stdout.strip()
+            for refused in (other, body, foreign):
+                self.assertIn("does not name #5", la.commit_names_story(refused, 5, tmp))
             self.assertIsNone(la.commit_names_story(mine, 5, tmp))
         out, err = io.StringIO(), io.StringIO()
         code = la.main(BUILDER_ARGS, runner=Recorder(), out=out, err=err, pushed=lambda c, r: None, names_story=lambda c, s, r: "commit abc1234 does not name #5 in its message")
         self.assertEqual(2, code)
         self.assertIn("does not name #5", err.getvalue())
+        code, _, err = run(["--repo", "o/r", "--story", "5", "--check-claim", "--agent", "b"], Recorder())
+        self.assertEqual(2, code)
+        self.assertIn("--check-claim takes only --story", err)
 
     def test_a_comment_naming_another_repo_is_refused_before_the_post_in_any_repo(self):
         rec = Recorder()
@@ -160,7 +167,8 @@ class LogAction(unittest.TestCase):
         claim_with_commit = ["--repo", "o/r", "--story", "9", "--check-claim",
                               "--commit", "abc1234"]
         claim_with_result = ["--repo", "o/r", "--story", "9", "--check-claim", "--result", "ok"]
-        for argv in (bad_commit, no_repo, claim_with_agent, claim_with_commit, claim_with_result):
+        claim_with_log_agent = ["--repo", "o/r", "--story", "9", "--check-claim", "--agent-from-commit"]
+        for argv in (bad_commit, no_repo, claim_with_agent, claim_with_commit, claim_with_result, claim_with_log_agent):
             with self.subTest(argv=argv):
                 self.assertEqual(2, run(argv, rec)[0])
         self.assertEqual([], rec.calls)

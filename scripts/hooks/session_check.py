@@ -6,6 +6,7 @@ It prints nothing when nothing is wrong, so a healthy session pays no context fo
 from __future__ import annotations
 
 import json
+from collections import Counter
 import os
 import subprocess
 import sys
@@ -23,7 +24,8 @@ if sys.version_info[:2] < MIN_PYTHON:
              f"No tool call is blocked. Fix: {PYTHON_FIX}, then run `olivercode install`.")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": _text}, "systemMessage": _text}))
     sys.exit(0)
-from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
+from lib import failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402,F401 -- tests and the notes above call it from here
 
 
 class Note(str):
@@ -78,7 +80,10 @@ def found_notes() -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: findings check", exc)
         return []
-    return [f"Finding #{i['id']} " + (f"was saved by a build of {i['repo']} #{i['story']}" if i.get("repo") else "has been open over 24 hours") + f": {i['text']}. File a story and run `olivercode found done {i['id']} --story N`, or give a reason with `--reason \"TEXT\"`." for i in old]
+    builds = Counter((i["repo"], i["story"]) for i in old if i.get("repo"))
+    many = {k for k, c in builds.items() if c > 1}
+    out = [f"{builds[k]} findings were saved by a build of {k[0]} #{k[1]}. Read them with `olivercode found list`, file each and close it with `olivercode found done ID --story N` or `--reason \"TEXT\"`." for k in sorted(many)]
+    return out + [f"Finding #{i['id']} " + (f"was saved by a build of {i['repo']} #{i['story']}" if i.get("repo") else "has been open over 24 hours") + f": {i['text']}. File a story and run `olivercode found done {i['id']} --story N`, or give a reason with `--reason \"TEXT\"`." for i in old if (i.get("repo"), i.get("story")) not in many]
 
 
 def old_changes(root: Path) -> list[str]:
@@ -91,7 +96,7 @@ def old_changes(root: Path) -> list[str]:
     days = int((time.time() - min(times)) // 86400) if times else 0
     if days < 2:
         return []
-    base = f"origin/{agent_loop.default_branch(root)}"
+    base = f"origin/{gitfiles.default_branch(root)}"
     land = (f"A main checkout takes no commit, so to land them make a worktree with `git -C {root} worktree add -b story/N WORKTREE {base}`, "
             "move the changes there, commit and run `olivercode land WORKTREE STORY`. "
             if main_checkout.is_main_checkout(root) else
@@ -99,16 +104,7 @@ def old_changes(root: Path) -> list[str]:
     return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. " + land +
             f"To discard them, first save a snapshot with `cd {root} && olivercode wip save`, then run "
             f"`git -C {root} reset -q && git -C {root} checkout -- . && git -C {root} clean -fd`, where `reset -q` unstages, "
-            "and `clean -fd` deletes untracked files for good."]
-
-
-def failed_open(what: str, exc: Exception) -> None:
-    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which maintain reports (#1731)."""
-    print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-    try:
-        failure_log.record("hook-crash", f"{what}: {exc!r}")
-    except Exception:  # noqa: BLE001 -- the record is best effort
-        pass
+            "and `clean -fd` deletes untracked files for good. An agent's hook refuses these while work is unsaved, so run them yourself."]
 
 
 def run_notes(cwd: Path) -> list[str]:
@@ -162,7 +158,6 @@ def job_notes() -> list[str]:
 def checkout_notes() -> list[str]:
     """Names an OliverCode checkout that holds commits origin/main lacks (#785); runs no git merge, since scheduled maintenance does the fast-forward (#901)."""
     try:
-        from lib import main_checkout
         from lib.local_config import OC_ROOT
         ahead = main_checkout.ahead_refusal(OC_ROOT) or main_checkout.stale_refusal(OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session

@@ -155,15 +155,12 @@ def default_branch(cwd: str | Path) -> str:
     from lib.local_config import setting  # local: local_config imports this module
     if (engine := setting("engineBranch")) and is_engine_repo(cwd):
         return engine
-    try:
-        ran = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=30)
-        if ran.returncode == 0 and ran.stdout.strip():
-            return ran.stdout.strip().removeprefix("origin/")
-        for name in ("main", "master", "develop"):
-            if subprocess.run(["git", "-C", str(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}"], capture_output=True, timeout=30).returncode == 0:
-                return name
-    except (OSError, subprocess.SubprocessError):
-        pass
+    ran = run(Path(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD", timeout=30)
+    if ran.returncode == 0 and ran.stdout.strip():
+        return ran.stdout.strip().removeprefix("origin/")
+    for name in ("main", "master", "develop"):
+        if run(Path(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}", timeout=30).returncode == 0:
+            return name
     return "main"
 
 
@@ -180,9 +177,9 @@ def free_branch(root: Path) -> str:
 
 
 def upstream(root: Path) -> str:
-    """The branch this checkout tracks, or origin/main when none is set (#1032)."""
+    """The branch this checkout tracks, or the default branch on origin when none is set (#1032)."""
     out = run(root, "rev-parse", "--abbrev-ref", "@{u}")
-    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "origin/main"
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else f"origin/{default_branch(root)}"
 
 
 def commits(root: Path, *revs: str) -> list[str]:

@@ -407,10 +407,14 @@ class TestExistingBoard(SetupCase):
         earlier = self.repo / ".git" / "backlog-backups" / "backlog-snapshot-2000-01-01.json"
         earlier.parent.mkdir(parents=True, exist_ok=True)
         earlier.write_text("{}")
+        original = earlier.with_name("backlog-snapshot-2000-01-02.json")
+        original.write_text(json.dumps({"counts": {"status": {"Todo": 9}}, "items": []}))  # the board differs from it
         self.run_setup()
         files = list((self.repo / ".git" / "backlog-backups").glob("backlog-snapshot-*.json"))
-        self.assertEqual(1, len(files))  # only the newest snapshot is kept
+        self.assertEqual(2, len(files))  # the newest, and the older one the board no longer matches
         self.assertFalse(earlier.exists())
+        self.assertTrue(original.exists())
+        files.remove(original)
         snap = json.loads(files[0].read_text())
         self.assertEqual(4, snap["itemCount"])
         self.assertEqual({"Todo": 2, "In Progress": 1, "Done": 1}, snap["counts"]["status"])

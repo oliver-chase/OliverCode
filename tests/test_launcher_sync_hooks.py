@@ -15,7 +15,7 @@ from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusin
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, cmd_repo, failure_log, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, failure_log, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class FleetCase(ScratchHome):

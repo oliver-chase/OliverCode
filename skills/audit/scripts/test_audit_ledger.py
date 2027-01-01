@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from _support import commit_paths, git, scratch_repo, temp_dir, write_files
@@ -11,6 +12,15 @@ import audit_ledger
 def commit(root, files):
     write_files(root, files)
     commit_paths(root, "c")
+
+
+def pending_listing(root, *args):
+    """What `audit_ledger.py ROOT ARGS` prints."""
+    import contextlib, io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        audit_ledger.main(["audit_ledger.py", str(root), *args])
+    return out.getvalue()
 
 
 class LedgerTest(unittest.TestCase):
@@ -26,6 +36,8 @@ class LedgerTest(unittest.TestCase):
         listing.write_text("a.py\n")
         self.assertEqual(audit_ledger.main(["audit_ledger.py", str(root), "--mark", str(listing), "--findings", "2"]), 0)
         self.assertEqual(len(audit_ledger.run_lines(root)), 3)
+        with self.assertRaises(audit_ledger.GitError):  # a git fault is never read as nothing pending
+            audit_ledger.pending(temp_dir(self))
 
     def test_a_non_ascii_path_is_listed_and_marked_by_its_real_name(self):
         name = "AI\u2019s plan \u2014 v2.md"
@@ -64,6 +76,18 @@ class LedgerTest(unittest.TestCase):
             self.assertEqual(audit_ledger.main(argv), 0)
         self.assertEqual(audit_ledger.pending(root), [])
 
+    def test_marking_fifty_files_with_one_uncommitted_asks_git_for_the_changes_at_most_twice_and_names_that_file(self):
+        names = [f"f{n}.py" for n in range(50)]
+        root = scratch_repo(temp_dir(self), files={n: "x = 1\n" for n in names})
+        write_files(root, {"f7.py": "x = 2\n"})
+        paths_file = root / "paths.txt"
+        paths_file.write_text("\n".join(names) + "\n")
+        with patch.object(audit_ledger, "git", wraps=audit_ledger.git) as git_calls:
+            out = pending_listing(root, "--mark", str(paths_file))
+        changes = [c for c in git_calls.call_args_list if "diff" in c.args]
+        self.assertLessEqual(len(changes), 2)
+        self.assertEqual(["f7.py: commit it first, then mark"], [l for l in out.splitlines() if "commit it first" in l])
+
     def test_mark_reads_a_file_list_whose_paths_hold_spaces(self):
         import contextlib, io
         root = scratch_repo(temp_dir(self), files={"01 - Skills/a/SKILL.md": "x\n", "b.py": "y = 2\n"})
@@ -83,12 +107,35 @@ class LedgerTest(unittest.TestCase):
         audit_ledger.mark(root, [])
         self.assertNotIn("b.py", audit_ledger.read_ledger(root))
 
+    def test_a_file_no_reader_can_read_is_left_out_of_pending_and_named(self):
+        cases = {"icon.icns": (b"\0\x01", "binary"), "library.min.js": (b"var a=1;\n", "minified"),
+                 "notes.py": (b"x = 1\n", None), "page.js": (b"x" * 200000 + b"\n", None)}
+        for name, (body, reason) in cases.items():
+            with self.subTest(file=name):
+                root = scratch_repo(temp_dir(self))
+                (root / name).write_bytes(body)
+                commit_paths(root, "c")
+                self.assertEqual(audit_ledger.pending(root), [] if reason else [name])
+                self.assertEqual(f"left out: {name} ({reason})" in pending_listing(root, "--pending"), reason is not None)
+
     def test_batches_split_the_pending_files_and_cover_each_exactly_once(self):
         root = scratch_repo(temp_dir(self), files={"a/1.py": "x\n" * 2, "a/2.py": "x\n" * 2, "b/3.py": "x\n" * 2, "c/big.py": "x\n" * 9})
+        (root / "d").mkdir()
+        (root / "d" / "icon.icns").write_bytes(b"\0")
+        (root / "d" / "library.min.js").write_text("var a=1;\n")
+        commit_paths(root, "c")
         audit_ledger.mark(root, ["a/1.py"])
         found = audit_ledger.batches(root, 4)
         self.assertEqual(found, [(["a/2.py", "b/3.py"], 4), (["c/big.py"], 9)])
         self.assertEqual(sorted(p for b, _ in found for p in b), audit_ledger.pending(root))
+        self.assertTrue(pending_listing(root, "--batches", "3000").splitlines()[-1].endswith("; left out: d/icon.icns (binary), d/library.min.js (minified)"))
+
+    def test_an_earlier_record_of_a_file_now_left_out_does_not_call_it_gone(self):
+        root = scratch_repo(temp_dir(self), files={"library.min.js": "var a=1;\n", "b.py": "y = 2\n"})
+        audit_ledger.mark(root, ["library.min.js", "b.py"])
+        self.assertEqual(audit_ledger.gone(root), [])
+        self.assertEqual(audit_ledger.pending(root), [])
+        self.assertNotIn("gone since the audit", pending_listing(root, "--pending"))
 
     def test_a_run_from_a_linked_worktree_writes_the_ledger_there_and_leaves_the_target_clean(self):
         import os
@@ -105,6 +152,20 @@ class LedgerTest(unittest.TestCase):
         self.assertFalse((root / audit_ledger.LEDGER).exists())
         status = git(root, "status", "--porcelain").stdout
         self.assertEqual(status, "")
+
+    def test_a_story_worktree_marked_from_the_installed_checkouts_folder_keeps_its_own_record(self):
+        import os
+        root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n"})
+        wt = temp_dir(self) / "story"
+        git(root, "worktree", "add", "-q", "-b", "story", str(wt))
+        before = os.getcwd()
+        os.chdir(root)  # the drain starts in the installed checkout
+        try:
+            audit_ledger.mark(wt, ["a.py"])
+        finally:
+            os.chdir(before)
+        self.assertEqual(([], False), (audit_ledger.pending(wt), (root / audit_ledger.LEDGER).exists()))
+        self.assertTrue((wt / audit_ledger.LEDGER).is_file())
 
     def test_a_rejected_claim_is_reported_until_the_file_changes_and_survives_marks(self):
         root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n", "b.py": "y = 2\n"})

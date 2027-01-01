@@ -4,6 +4,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from _support import commit_paths, quiet, scratch_repo, temp_dir
@@ -46,7 +47,9 @@ class TestWarning(Repo):
         write(self.root, "tests/test_code.py", 20)
         write(self.root, "data.csv", 10)
         commit_paths(self.root, "Grow a lot (#2)")
-        code, out = self.run_cmd("check")
+        with mock.patch.object(limits, "_get_file_counts", wraps=limits._get_file_counts) as counted:
+            code, out = self.run_cmd("check")
+        self.assertEqual(1, counted.call_count)  # the repo is counted once
         self.assertEqual(0, code)
         self.assertIn("595 tracked lines against a ceiling of 120", out)
         self.assertIn("475 over. This is a warning and blocks nothing", out)

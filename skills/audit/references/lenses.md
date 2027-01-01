@@ -1,6 +1,6 @@
 # The twelve lenses
 
-Each route that loads this file applies all twelve, except the leftovers route, which applies lenses 11 and 12 (`leftovers.md`). State each lens's result, including "checked, nothing found" with what was checked.
+Every audit applies all twelve, with the documents and old-version checks below in each. State each lens's result, including "checked, nothing found" with what was checked.
 
 ## 1. Autonomy and user flow
 
@@ -21,6 +21,7 @@ The target runs on a clean machine with no owner paths, no other repo and no own
 - Build the owner's identifiers from the target's own evidence: the git remote owner and authors (`git log --format='%an %ae' | sort -u`), names and IDs in config, data and example files, brand colors and fonts, and the product or niche the examples assume. Grep every shipped file for each. A hit outside an example file is a finding, and so is a default that is one owner's choice, such as a niche, color or store name
 - Every example value is an obvious placeholder, such as `my-shop`, `123` or `#000000`. A real-looking name, ID or color named once as "such as" is the leak a name list never catches
 - Copy the target alone into an empty folder and run its main entry. A missing file or unset key is a finding
+- `portability.py` prints a `needs-olivercode` or `runs-olivercode` row for code that needs OliverCode, in a personal repo too. Its repair keeps the behavior: product code gets a copy the repo owns, or a rewrite where a copy cannot work; an extension is marked `runs-olivercode`, moves to the places `docs/REFERENCE.md` lists or to an `olivercode` command, and keeps a part no place covers under its own accepted row. Prove it with one command whose result is the same before and after, the second run with no OliverCode on the computer; code whose result cannot be shown, such as a live account, stays as it is and the story says what the owner must check
 
 ## 3. Accuracy
 
@@ -109,9 +110,12 @@ Decide first whether the target should be shareable, from what it is, and record
 
 ## 11. Leftovers: old versions
 
-Code, config, docs and tests that still serve a replaced version. The scan and the six kinds are in `leftovers.md`, and a path a later story took over is read in `cut.md`.
+Code, config, docs and tests that still serve a replaced version. A path a later story took over is read in `cut.md`.
 
-- Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal
+- Run `python3 "$OC/scripts/lib/repo_checks.py" legacy <target>`: each code line serving a replaced version, with its file, line, kind and the `#story` or commit it cites, or "none cited". A scan that errors stops the audit and the report names it. The scan reads code only, so the reader covers docs and tests
+- Six kinds: an old format still read or written; a removed command, flag or option still named or handled; a deprecated name still accepted; a fallback for a record that lacks a newer key; a mode kept only for the previous behavior; a doc or test that describes a replaced design
+- Keep what still serves someone: a fallback for a record a user may still hold, and a mode a live caller still selects, are not leftovers (name the record or caller). A protection (lens 5) is never filed
+- Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal; the story gives a command that shows the old version before the removal and its absence after
 
 ## 12. Script candidates
 
@@ -119,3 +123,22 @@ A step where the same fixed input always gets the same checkable answer is a scr
 
 - Each candidate names its `file:line`, the step, and the check that would prove it: the command that gives the same answer for every input
 - A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The report gives the kept and dropped counts, and a dropped candidate is never filed
+
+## Documents
+
+Every document in scope, checked against what it describes; the code decides. Trust live code and config, tool output, git history, the backlog's live state, then docs. A doc with dates, status labels or line numbers is no more likely to be right.
+
+- Read first the docs untouched while their area changed often: `git ls-files '*.md'` with each `git log -1 --format=%ad -- FILE`, against `git log --oneline -20`
+- Read each doc in full and check each claim against its source: a command or flag against `--help` or the argument parser, a path against the tree, a count against the command that counts it, an env var against the example env file and its reader, a schedule against the scheduler config, a CI step against the workflow, an issue number against the issue, a status against the code and backlog
+- Grep each key fact across all docs: the same fact in two files is a finding even when both agree today. Each fact gets one home and the others point to it; before merging or removing a doc, grep code, scripts, CI and templates for its path
+- Before recommending a deletion, make the cut in a scratch edit and search the remaining docs for each command, flag, path and rule it names; a fact that appears nowhere else stays
+- Leave alone a dated log or evidence entry (fix only live links), and an example, fixture or template that breaks a rule on purpose
+
+## Recent commits
+
+For a target of "this session's work" or a commit range, cover the whole range: `git log --oneline <base>..HEAD`, where the base is the session's first commit, and only this session's commits when others share the repo. The audit session reviews a diff under 3,000 changed lines, one `sonnet` reviewer a larger one, each reading the full diff of a file with its surrounding code.
+
+- Hunt in order: correctness (logic, missing-file and empty handling, races, references a rename broke), security (injection, scope leaks, secrets in the diff, a guard that fails open), regressions (what the old code did that the new drops), and what local tests cannot exercise, marked "passes locally, unverified on the real deploy"
+- Look for duplicated functions and helpers nothing calls that the session's changes made redundant
+- This target fixes its findings before the commit, each with its own live check; a fix that would change intended behavior is filed with the reason. Delete legacy the review finds once nothing references it
+- Where the repo names a backlog, check each closed issue: the cited paths say what the close claims, the commit exists and the fix is in the code today

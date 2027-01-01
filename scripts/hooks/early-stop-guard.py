@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from model_guard import owner_text  # noqa: E402
 from lib import cmd_found, failure_log, spend_record, usage_sessions  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402
 import audit  # noqa: E402
 
 PROMISE_RE = re.compile(
@@ -173,12 +174,13 @@ def _handoff_without_attempt(text: str, transcript_path: Path) -> bool:
 
 
 FOLLOW_RE = re.compile(r"cmd_headsdown(?:\.py)?\s+follow\b")
+AUDIT_RE = re.compile(r"audit\.py\s+run\b")
 TASK_ID_RE = re.compile(r"\bID: (\w+)")
 TASK_END_RE = re.compile(r"<task-id>(\w+)</task-id>")
 
 
-def _follows_live_run(transcript_path: Path) -> bool:
-    """True when the heads down run is live and this session started its `follow` in the background and no task notice has closed it."""
+def _background_open(transcript_path: Path, command_re: re.Pattern) -> bool:
+    """True when this session started a background command matching COMMAND_RE and no task notice has closed it."""
     started: dict[str, str] = {}  # tool call id -> command of a background follow
     open_ids: set[str] = set()
     try:
@@ -186,7 +188,7 @@ def _follows_live_run(transcript_path: Path) -> bool:
             for b in usage_sessions.blocks(row):
                 if b.get("type") == "tool_use":
                     command = str((b.get("input") or {}).get("command", ""))
-                    if (b.get("input") or {}).get("run_in_background") and FOLLOW_RE.search(command):
+                    if (b.get("input") or {}).get("run_in_background") and command_re.search(command):
                         started[b.get("id", "")] = command
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in started and (m := TASK_ID_RE.search(str(b.get("content", "")))):
                     open_ids.add(m[1])
@@ -196,7 +198,12 @@ def _follows_live_run(transcript_path: Path) -> bool:
                 open_ids -= set(TASK_END_RE.findall(content))
     except OSError:
         return False
-    return bool(open_ids) and bool(spend_record.active(time.time()))
+    return bool(open_ids)
+
+
+def _follows_live_run(transcript_path: Path) -> bool:
+    """True when the heads down run is live and this session's background `follow` is still open."""
+    return _background_open(transcript_path, FOLLOW_RE) and bool(spend_record.active(time.time()))
 
 
 def _open_findings(session: str, transcript_path: Path) -> list[str]:
@@ -230,6 +237,8 @@ def _block_reason(input_data: dict) -> str:
     if asked_owner:
         return ""
     if _asks_owner(tail):
+        return ""
+    if _background_open(Path(transcript_path), AUDIT_RE):  # the audit command is still running and closes the audit itself
         return ""
     session = str(input_data.get("session_id") or "")
     left = audit.missing(session)
@@ -285,5 +294,6 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 -- fail open, never block on the hook's own bug
-        print(json.dumps({"systemMessage": f"early-stop-guard failed open: {exc}"}))
+        failed_open("early-stop-guard", exc)
+        print(json.dumps({}))
         raise SystemExit(0)

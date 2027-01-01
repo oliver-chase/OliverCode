@@ -1,5 +1,5 @@
-"""Launcher command `watch` and the figures it shares with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
-When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and `olivercode report --run` prints it on request."""
+"""Launcher commands `watch` and `where` (where things stand, from local logs, claims and the owner queue) and the figures they share with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
+The needs-you and landings text that cmd_owner, cmd_land and report_days import lives here too. When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and `olivercode report --run` prints it on request."""
 
 from __future__ import annotations
 
@@ -8,18 +8,15 @@ import json
 import re
 import shlex
 import subprocess
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, figures, intake, local_config, open_issues, owner_queue, run_lock, saved_state
-from lib.claims import read_claims
+from lib import agent_loop, cmd_owner, failure_log, figures, intake, limits, local_config, open_issues, owner_queue, run_lock, saved_state
+from lib.claims import CLAIM_HOURS, read_claims
+from lib.drain_io import DROUGHT
 from lib.local_config import OC_ROOT
 from lib.status_rows import CLEAN_STOPS, kept_file_lines, kept_rows, safe, story_rows, tag_repos
-
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
-import log_action  # noqa: E402
 
 STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-log row newer than this is reported as stalled
 SHARED_SECONDS = 25  # a `where --json` answer is reused by every session for this long; a Stop asks with --fresh
@@ -29,7 +26,7 @@ def claims(now: float, slug: str = "") -> dict:
     """The dispatch claims younger than the claim window, by story key 'owner/repo#N', each with its agent and its time, of SLUG's repo or of every repo
     with no slug."""
     held = read_claims()
-    limit = log_action.CLAIM_HOURS * 3600
+    limit = CLAIM_HOURS * 3600
     return {key: mine for key, mine in held.items() if isinstance(mine, dict) and now - float(mine.get("at", 0)) < limit
             and (not slug or key.rsplit("#", 1)[0] == slug)}
 
@@ -114,7 +111,6 @@ def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: floa
     return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {figures.minutes(now - since)}, {figures.minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
 
 
-DROUGHT = 1800  # seconds without a landing while stories wait before the banner says so
 LONG_MINUTES = 45  # a story worked on longer than this is called long: nine in ten landings finish within it
 
 
@@ -339,8 +335,8 @@ def problem_line() -> str:
 
 
 def clock(at: float, now: float) -> str:
-    """'4:15 p.m. EST' for AT in this computer's local time and its own zone name, with the date ahead of it when AT is not today."""
-    then, today = datetime.fromtimestamp(at).astimezone(), datetime.fromtimestamp(now).astimezone()
+    """'4:15 p.m. EST' for AT in the owner's timeZone (this computer's when none is set) and its own zone name, with the date ahead of it when AT is not today."""
+    then, today = datetime.fromtimestamp(at).astimezone(local_config.zone()), datetime.fromtimestamp(now).astimezone(local_config.zone())
     text = f"{then.hour % 12 or 12}:{then:%M} {'a.m.' if then.hour < 12 else 'p.m.'} {then:%Z}"
     return text if then.date() == today.date() else f"{then:%Y-%m-%d} {text}"
 
@@ -478,8 +474,9 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     every = failure_log.run_log_rows()  # unfiltered: the validation rows carry the turns figures
     log = [row for row in every if "check" not in row]
     held = claims(stamp, slug)
-    lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
-    if slug and alive():
+    running = alive()
+    lines = activity(stamp, held, every, running, next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
+    if slug and running:
         lines.insert(0, where_banner(stamp, held, log, slug, float(live_run(slug, stamp).get("since", stamp))))
     open_items = owner_queue.open_items()
     name = repo.name if repo else ""
@@ -548,7 +545,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
         progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
                        + [figures.epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
-            clears = datetime.fromtimestamp(float(mine.get("at", 0)) + log_action.CLAIM_HOURS * 3600, timezone.utc)
+            clears = datetime.fromtimestamp(float(mine.get("at", 0)) + CLAIM_HOURS * 3600, timezone.utc)
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
         elif (now - progress) / 60 <= STALL_MINUTES:
             lines.append(building_line(n, repo, float(mine.get("at", 0)), rows, now))
@@ -581,7 +578,7 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
     if total := sum(held.values()):
         lines.append("Validation turns, the last hour: " + ", ".join(f"{kind} {100 * sec // total}%" for kind, sec in sorted(held.items(), key=lambda kv: -kv[1]))
                      + f" of the held seconds. Longest wait {max(row.get('waited', 0) for row in hour)} seconds.")
-    notes = [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]
+    notes = [n for name in limits.LIMITS if (n := limits.limit_note(name))]
     return lines + [next_line(ready, slug)] + notes + warnings
 
 
@@ -839,7 +836,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
     lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]
     lines += ["", "## Speed and cost", "", *figures.speed_lines(record, log, mine, start, end)]
-    if notes := [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]:
+    if notes := [n for name in limits.LIMITS if (n := limits.limit_note(name))]:
         lines += ["", "## Limits", "", *(f"- {n}" for n in notes)]
     lines += ["", "## What changed on the computer", ""]
     stated = []

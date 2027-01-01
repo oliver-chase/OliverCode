@@ -13,6 +13,7 @@ returned value altered, one break at a time. It is listed only when it catches o
 A test that runs a child process in the repo is kept and counted as not judged. Breaks run only
 while load_guard.py allows mutations. Each file's tests first run once unbroken in the scratch copy, and a test that fails there is kept and catches no break.
 Above a tenth of the file erroring it reports no result (exit 1).
+Before it starts it removes the overlap- scratch folders and result files that no run has changed for a day, as a killed run leaves them.
 It edits nothing in the repo and exits 0 on a finished run.
 """
 
@@ -39,6 +40,8 @@ from load_guard import advice
 
 HARM = re.compile(r"secret|token|credential|leak|spend|budget|cost|limit|refus|lost|loss|unmerged|uncommitted|keep|kept|never|restores|left_alone|saved|cap|nothing", re.I)
 BREAK_SECONDS = 300
+STALE_SECONDS = 86400  # a scratch folder or result file no run has changed for this long is a killed run's leftover
+SCRATCH = re.compile(r"overlap-[0-9a-f]{12}(\.jsonl)?")  # the names screen gives its scratch folder and its result file
 
 
 def covered(test, root, children=None):
@@ -57,12 +60,24 @@ def covered(test, root, children=None):
 
     suite = unittest.TestSuite([test])
     result = unittest.TestResult()
-    with mock.patch("subprocess.Popen", wraps=subprocess.Popen) as popen:
+    real_popen = subprocess.Popen
+    started = []
+
+    def spawn(*args, **kwargs):
+        child = real_popen(*args, **kwargs)
+        started.append(child)
+        return child
+
+    with mock.patch("subprocess.Popen", side_effect=spawn) as popen:
         sys.settrace(tracer)
         try:
             suite.run(result)  # a suite runs setUpModule and setUpClass, which a bare case does not
         finally:
             sys.settrace(None)
+    for child in started:  # a child the test left running would outlive the screen and hold its output open
+        if child.poll() is None:
+            child.kill()  # shortcut: kills the direct child only, upgrade to a process group when a test starts grandchildren
+            child.wait()
     for call in popen.call_args_list:
         args = call.args[0] if call.args else call.kwargs.get("args", ())
         argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else list(args)
@@ -148,10 +163,16 @@ def run_tests(scratch, root, test_file, names, timeout=BREAK_SECONDS):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         # The child's own alarm ends it a few seconds after the limit, even when the screen is killed and cannot stop it.
         alarm = int(timeout) + 3
-        proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=lambda: (os.setsid(), signal.alarm(alarm)), env=env)
-        stdout, stderr = proc.communicate(timeout=timeout)
-        return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+        with tempfile.TemporaryFile("w+") as err:  # a file, because a child the tests left running would hold a pipe open
+            proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
+                                   stdout=subprocess.DEVNULL, stderr=err, preexec_fn=lambda: (os.setsid(), signal.alarm(alarm)), env=env)
+            proc.wait(timeout=timeout)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # ends any child the tests left running
+            except OSError:
+                pass  # no child was left
+            err.seek(0)
+            return subprocess.CompletedProcess(proc.args, proc.returncode, "", err.read())
     except subprocess.TimeoutExpired:
         pgid = os.getpgid(proc.pid)
         try:
@@ -259,8 +280,29 @@ def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, jobs, 
     return results_local
 
 
+def newest(path):
+    """The latest modification time of a path, and of everything under it when it is a folder."""
+    return max(os.path.getmtime(p) for p in [path, *Path(path).rglob("*")])
+
+
+def clear_killed_runs():
+    """Removes the scratch folders and result files of earlier runs that no run has changed for a day. A run killed before its own
+    cleanup leaves them; a run still working changes its folder, so its folder is newer than a day."""
+    for p in Path(tempfile.gettempdir()).iterdir():
+        if SCRATCH.fullmatch(p.name):
+            try:
+                stale = time.time() - newest(p) > STALE_SECONDS
+            except OSError:
+                continue  # a run that finishes while this one reads its folder removes it: it is not stale
+            if stale and p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            elif stale:
+                p.unlink(missing_ok=True)
+
+
 def screen(path):
     """(rows, report) for one test file: each spare test with the kept test that covers it, or None with a reason."""
+    clear_killed_runs()
     load_avg, cores = os.getloadavg()[0], os.cpu_count() or 1
     if not advice(load_avg, cores)[1]:
         return None, "no result: load_guard.py does not allow mutations now"
@@ -279,61 +321,59 @@ def screen(path):
         caught = {i: set() for i in reached}
         scratch = Path(tempfile.gettempdir(), "overlap-" + hashlib.sha1(subprocess.run(
             ["git", "-C", root, "diff", "HEAD"], capture_output=True, text=True).stdout.encode() + f"{path}{subprocess.run(['git', '-C', root, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout}".encode()).hexdigest()[:12])
-        results = scratch / "results.jsonl"
+        results = scratch.with_name(scratch.name + ".jsonl")  # beside the scratch folder, so a stopped run resumes after its folder is removed
         done = {}
         if results.is_file():
             for line in results.read_text().splitlines():
                 cut, hit = json.loads(line)
                 done[tuple(cut)] = hit
 
-        scratch.mkdir(parents=True, exist_ok=True)
-        files_to_copy = [f for f in subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")[:-1]
-                         if Path(root, f).is_file()]
-        for f in files_to_copy:
-            (scratch / f).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(Path(root, f), scratch / f)
+        try:
+            scratch.mkdir(parents=True, exist_ok=True)
+            files_to_copy = [f for f in subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")[:-1]
+                             if Path(root, f).is_file()]
+            for f in files_to_copy:
+                (scratch / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(Path(root, f), scratch / f)
 
-        seen_ids = [i for i in reached if reached[i]]
-        broken, unbroken_time = unbroken(scratch, root, path, seen_ids)
-        break_timeout = max(BREAK_SECONDS, int(unbroken_time * 1.5))
-        every = {i: reached[i] for i in seen_ids if i not in broken}
+            seen_ids = [i for i in reached if reached[i]]
+            broken, unbroken_time = unbroken(scratch, root, path, seen_ids)
+            break_timeout = max(BREAK_SECONDS, int(unbroken_time * 1.5))
+            every = {i: reached[i] for i in seen_ids if i not in broken}
 
-        candidate_every = {i: lines for i, lines in every.items() if i not in children and any(lines <= every[o] for o in every if o != i)}
-        breaks_to_cover = set().union(*candidate_every.values()) if candidate_every else set()
-        all_breaks = sorted(breaks(breaks_to_cover))
+            candidate_every = {i: lines for i, lines in every.items() if i not in children and any(lines <= every[o] for o in every if o != i)}
+            breaks_to_cover = set().union(*candidate_every.values()) if candidate_every else set()
+            all_breaks = sorted(breaks(breaks_to_cover))
 
-        def batch(runner, jobs):
-            """Runs each (cut, ids) job not yet in `done`, in parallel, and saves each result."""
-            todo = [j for j in jobs if j[0] not in done]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
-                lock = threading.Lock()
-                futures = [executor.submit(_run_break_worker, w, scratch, root, path, files_to_copy, todo[w * len(todo) // available_cores:(w + 1) * len(todo) // available_cores],
-                                           runner, lock, str(results), break_timeout) for w in range(available_cores)]
-                for future in concurrent.futures.as_completed(futures):
-                    done.update(future.result())
+            def batch(runner, jobs):
+                """Runs each (cut, ids) job not yet in `done`, in parallel, and saves each result."""
+                todo = [j for j in jobs if j[0] not in done]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
+                    lock = threading.Lock()
+                    futures = [executor.submit(_run_break_worker, w, scratch, root, path, files_to_copy, todo[w * len(todo) // available_cores:(w + 1) * len(todo) // available_cores],
+                                               runner, lock, str(results), break_timeout) for w in range(available_cores)]
+                    for future in concurrent.futures.as_completed(futures):
+                        done.update(future.result())
 
-        reaching = lambda path, lo, hi: [i for i, seen in every.items() if any(f == path and lo <= n <= hi for f, n in seen)]
-        batch(run_break, [(cut, reaching(cut[0], cut[1], cut[2])) for cut in all_breaks])
-        for cut in all_breaks:
-            for i in done[cut]:
-                caught[i].add(cut)
-
-        spare = choose(sorted((i for i in candidate_every if caught[i] and i not in harm), key=lambda i: len(caught[i])), caught)
-        fine = {i: set() for i in reached}
-        if spare:
-            lines = {pair for i in spare for pair in every[i]}
-            jobs = [((f, n, "mutant", k), reaching(f, n, n)) for f, n in sorted(lines) for k in range(len(mutants(f, n)))]
-            batch(run_mutant, jobs)
-            for cut, ids in jobs:
+            reaching = lambda path, lo, hi: [i for i, seen in every.items() if any(f == path and lo <= n <= hi for f, n in seen)]
+            batch(run_break, [(cut, reaching(cut[0], cut[1], cut[2])) for cut in all_breaks])
+            for cut in all_breaks:
                 for i in done[cut]:
-                    fine[i].add(cut)
-            spare = choose(sorted((i for i in spare if fine[i]), key=lambda i: len(fine[i])), fine)
+                    caught[i].add(cut)
 
-        for worker_id in range(available_cores):
-            worker_scratch = scratch / f"w{worker_id}"
-            if worker_scratch.exists():
-                shutil.rmtree(worker_scratch)
-        shutil.rmtree(scratch)
+            spare = choose(sorted((i for i in candidate_every if caught[i] and i not in harm), key=lambda i: len(caught[i])), caught)
+            fine = {i: set() for i in reached}
+            if spare:
+                lines = {pair for i in spare for pair in every[i]}
+                jobs = [((f, n, "mutant", k), reaching(f, n, n)) for f, n in sorted(lines) for k in range(len(mutants(f, n)))]
+                batch(run_mutant, jobs)
+                for cut, ids in jobs:
+                    for i in done[cut]:
+                        fine[i].add(cut)
+                spare = choose(sorted((i for i in spare if fine[i]), key=lambda i: len(fine[i])), fine)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)  # the copies go on a raise too; results.jsonl stays so a rerun resumes
+        results.unlink(missing_ok=True)
 
     kept = {i for i in reached if i not in spare}
     cover = {}
@@ -379,24 +419,16 @@ def main(argv):
             print("no spare tests")
             return 0
         path = argv[2]
-        spare_tests = []
-        kept_tests = set()
+        kept_tests, table = set(), ""
         for row in rows[:-1]:
-            spare_full, covers = row.split("\t")
-            spare_name = spare_full.split("::")[-1]
-            spare_tests.append(spare_name)
-            covers_list = covers.replace("covered by ", "").split(", ")
-            for cover in covers_list:
-                full_name = cover.split("::")[-1]
-                method_name = full_name.split(".")[-1]
-                kept_tests.add(method_name)
+            spare, covers = row.split("\t")
+            covers = covers.replace("covered by ", "")
+            kept_tests |= {cover.split("::")[-1].split(".")[-1] for cover in covers.split(", ")}
+            table += f"| {spare.split(':')[-1]} | {covers} |\n"
         kept_pattern = "|".join(sorted(kept_tests))
         body = "## Summary\n\nRemove spare tests that every break keeps as covered. Each row is a spare test and the kept test that covers all its breaks.\n\n"
         body += "| Spare test | Covered by |\n"
-        body += "|---|---|\n"
-        for row in rows[:-1]:
-            spare, covers = row.split("\t")
-            body += f"| {spare.split(':')[-1]} | {covers.replace('covered by ', '')} |\n"
+        body += "|---|---|\n" + table
         body += f"\n{rows[-1]}\n\n"
         body += "## Steps\n\n"
         body += "1. Read each pair above: the spare test and its kept cover. Keep the spare test only if it guards a refusal, secret, spend, lost work, or a gate its name does not show.\n"
