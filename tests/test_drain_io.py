@@ -1639,11 +1639,6 @@ class DroughtLine(DrainStubs):
         out = self.beat(base_red="FAIL: tests/test_x.py::test_y")
         self.assertEqual(self.line("staging fails validation: FAIL: tests/test_x.py::test_y"), out)
 
-    def real_io(self):
-        repo = temp_dir(self)
-        scratch_repo(repo, branch="main")
-        return drain_io.Io(repo, "o/r", runner=reads([])), repo
-
     def test_it_names_a_builder_held_by_another_repos_run(self):
         out = self.beat(slot_since=time.monotonic(), slot_who="o/other")
         self.assertEqual(self.line("the drain waits on a builder held by o/other"), out)

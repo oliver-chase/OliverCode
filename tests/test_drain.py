@@ -1740,8 +1740,6 @@ class LandingDrought(DrainStubs):
             self.assertEqual("", quiet(io.beat, [2])[1])
 
 class CloseByScript(Patched):
-    pass
-
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")
         e = dict(issue(5), on_board=False)  # #3135: an issue never put on the board stays open
@@ -1784,6 +1782,8 @@ class CloseByScript(Patched):
             cmd_drain.drain(io, state(), sleep=lambda s: None, say=lambda t: None)
         self.assertEqual(["close 1", "claim 2", "build 2"], order[:3])  # the QA story closes before the new story is claimed
         self.assertEqual(passes.call_count, len(reads))  # one board read a pass
+
+
 class NotTheStorysFailure(DrainStubs):
     """#1481: the loop holds a story whose failure the base shares, and counts it as one that tries again."""
 

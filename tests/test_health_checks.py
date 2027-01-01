@@ -757,10 +757,10 @@ class TempFolder(HealthBase):
             self.assertEqual((0, 0, 0, 1), looked(health._check_temp_folder, str(self.root))[0])
 
 
-class TestMemoryAndVersion(unittest.TestCase):
+class MemoryCheck(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
 

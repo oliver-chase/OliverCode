@@ -6,9 +6,7 @@ import unittest
 from unittest import mock
 from _support import REPO_ROOT, quiet, temp_dir
 
-from lib import cmd_guide, local_config  # noqa: E402
-from lib import cli  # noqa: E402
-from lib.cli import COMMANDS  # noqa: E402
+from lib import cli, cmd_guide, local_config  # noqa: E402
 
 
 class TestTour(unittest.TestCase):
@@ -35,12 +33,12 @@ class TestTour(unittest.TestCase):
 
     def test_every_listed_command_exists_and_every_listed_guard_and_job_is_explained(self):
         listed = [name.split()[0] for _, names in cmd_guide.COMMAND_SETS for name in names.split(" · ")]
-        self.assertEqual(sorted(cmd.split()[1] for cmd, _ in COMMANDS), sorted(listed))
+        self.assertEqual(sorted(cmd.split()[1] for cmd, _ in cli.COMMANDS), sorted(listed))
         self.assertIn("promote", dict(cmd_guide.COMMAND_SETS)["Releases and documentation"].split(" · "))
         self.assertIn(cmd_guide.spend_cap_words(), cmd_guide.HEADS_DOWN)
         with mock.patch.object(cli, "SPEND_CAP", 250.0):  # the help reads the one cap
             self.assertEqual(2, cli.drain_help().count("250 US dollars"))
-        self.assertIn(cli.drain_help(), [desc for _, desc in COMMANDS])
+        self.assertIn(cli.drain_help(), [desc for _, desc in cli.COMMANDS])
         from lib.launchd import install_jobs
         for name in [*(n for n, _ in cmd_guide.guard_rows(REPO_ROOT)), *(job.command for job in install_jobs())]:
             self.assertTrue(cmd_guide.explain(REPO_ROOT, name), name)

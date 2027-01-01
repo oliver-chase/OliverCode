@@ -16,7 +16,7 @@ from _support import FAKE_GH, REPO_ROOT, fake_gh_path, git, load_script, quiet, 
 launcher = load_script("scripts/olivercode", "olivercode_launcher_archived")
 archived_guard = load_script("scripts/hooks/archived_guard.py", "archived_guard_under_test")
 pretool = load_script("scripts/hooks/pretool_guard.py", "pretool_guard_archived_test")
-from lib import cmd_fleet, placement, repo_state  # noqa: E402
+from lib import cmd_fleet, repo_state  # noqa: E402
 
 AUDIT = str(REPO_ROOT / "skills" / "audit" / "scripts")
 sys.path.insert(0, AUDIT)
@@ -112,8 +112,7 @@ class TestEveryCommandSkips(FakeGh):
         self.assertEqual(0, code)
         setup.assert_not_called()
         self.assertIn("skip old-app: archived on GitHub", out)
-        cfg = placement.Config(root=self.fleet, worktrees=self.fleet / "_worktrees", archive=self.fleet / "_archive", watch=[], allow=[])
-        repos, _ = quiet(repo_state.fleet_repos, cfg.root)
+        repos, _ = quiet(repo_state.fleet_repos, self.fleet)
         self.assertEqual(["live-app"], [p.name for p in repos])
 
 

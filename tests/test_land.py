@@ -238,7 +238,6 @@ class TestLandSquash(Base):
             self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
 
 
-
 class TestLandStack(Base):
     """Committed stories stack in a scratch worktree and validate once (#1317)."""
 
@@ -437,8 +436,6 @@ class TestLand(Base):
         self.landed()
 
 
-
-
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
         (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
         git(self.wt, "commit", "-qam", "talkative validation")
@@ -525,8 +522,6 @@ class TestLandChatTelemetry(Base):
         with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
             cmd_land.log_chat_build(self.wt, "9", "sess", "S", time.time() - 60)
         self.assertEqual(["acme/widgets"] * 4, [r.get("slug") for r in self.rows()])
-
-
 
 
     def test_each_message_counts_once_across_the_stories_of_one_session(self):
@@ -882,8 +877,6 @@ class TestResumeWorktree(unittest.TestCase):
         self.assertIn(kept, log.getvalue())
 
 
-
-
 class TestWorktreeRunsTheReposHooks(unittest.TestCase):
     """A prepared worktree runs the hooks folder its repo names, and .githooks when it names none (#1576)."""
 
@@ -1018,8 +1011,6 @@ class TestAfterLandingStep(Base):
         self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
 
 
-
-
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
 MOVE_TESTS = """import unittest
 
@@ -1070,7 +1061,6 @@ class TestMovedTests(Base):
         self.assertEqual("", self.move({MOVE_TO: MOVE_TESTS}))
         git(self.wt, "reset", "-q", "--hard", "HEAD~1")
         self.assertEqual("", self.move({}))
-
 
 
 class CommitCheck(Base):
@@ -1320,12 +1310,6 @@ class TestStopGuards(CommitCheck):
         self.assertEqual(1, len(land_gate.weakened([(SUITE, 4, "+", f"x = 1  # {OR}", 0)], approved={SUITE})))
 
 
-
-
-
-
-
-
 GATE = "unittest.skip" + 'Unless(shutil.which("node"), "needs node")'
 IMPORTS = "import shutil\nimport unittest\n\n"
 GATED = f"{IMPORTS}\n@{GATE}\nclass TestA(unittest.TestCase):\n    def test_a(self):\n        pass\n\n\nclass TestB(unittest.TestCase):\n    @{GATE}\n    def test_b(self):\n        pass\n"
@@ -1337,7 +1321,7 @@ def _shared(name="needs_node", call=GATE):
 
 class TestCleanRebasesOntoTheLandingBranch(Base):
     def test_clean_rebases_a_stale_worktree_onto_the_engine_branch_stories_land_on(self):  # #1862
-        from lib import cmd_repo, health_standards, placement
+        from lib import cmd_repo, health_standards
         git(self.main, "checkout", "-q", "-B", "staging", "origin/main")
         (self.main / "c.txt").write_text("c"); git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Stage c (#2)")
         git(self.main, "push", "-q", "origin", "staging")  # staging holds a commit main does not, so a rebase onto main would not match
@@ -1443,7 +1427,6 @@ class TestLandingWritesAreCounted(Base):
                 REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())
                 self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
                 self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
-
 
 
 class PromoteBase(Base):

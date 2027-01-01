@@ -4,13 +4,12 @@ Installed checkout stays level with origin (#785): an ahead checkout names its c
 """
 
 import subprocess
+import sys
 from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git
 
-import sys
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 from lib import main_checkout, maintain, repo_state  # noqa: E402
 
 

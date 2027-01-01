@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Tests for overlap.py, the audit's overlap screen."""
 
 import contextlib
@@ -18,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from _support import git, scratch_repo, temp_dir, write_files  # noqa: E402
 
 import overlap
-from overlap import main
 
 HELPER = "def f(x):\n    return x + 1\n\n\ndef g():\n    return 2\n" + "".join(f"\n\ndef k{n}():\n    return {n}\n" for n in range(7))
 TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):\n"
@@ -47,7 +45,7 @@ def screen(files, args=("overlap",), mutations=True, repo=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), mock.patch.dict(sys.modules), mock.patch.object(sys, "path", list(sys.path)), mock.patch("overlap.advice", return_value=(1, mutations)):
             sys.modules.pop("helper_mod", None)
-            code = main([*args, path])
+            code = overlap.main([*args, path])
     return code, out.getvalue().replace(path, "T").splitlines(), root
 
 
