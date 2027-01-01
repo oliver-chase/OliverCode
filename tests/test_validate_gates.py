@@ -140,9 +140,10 @@ class SmokeRunner(unittest.TestCase):
             (root / folder / "test_same.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):  # timings are saved only to a home that exists
+            smoke_runner.save_timings({"elsewhere": 4.0}, root)
             self.assertEqual(0, smoke_runner.run(root, out, folders=[root / "a" / "unit", root / "b" / "unit"]))
             self.assertIn("Ran 2 tests across 2 modules, all passed", out.getvalue())
-            self.assertEqual({"a-unit-test_same", "b-unit-test_same"}, set(smoke_runner.load_timings(root)))
+            self.assertEqual({"a-unit-test_same", "b-unit-test_same", "elsewhere"}, set(smoke_runner.load_timings(root)))
 
     def test_a_folder_or_repo_with_no_module_fails_and_says_where_it_looked(self):
         root = self.make("pass")

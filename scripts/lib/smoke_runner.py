@@ -373,7 +373,7 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
         spent: dict[str, float] = {}
         for name, _, took in results:
             spent[name.split("#")[0]] = spent.get(name.split("#")[0], 0.0) + took
-        if any(f.is_file() for f in folders or []):
+        if folders:
             spent = {**load_timings(root), **spent}
         save_timings(spent, root)
         print(f"  Ran {ran} tests across {len(mods)} modules, all passed", file=out)
