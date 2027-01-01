@@ -11,6 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from _support import temp_dir  # noqa: E402
 from lib import cmd_ghreplay, launchd, maintain  # noqa: E402
 
+MODULES = {"gh-limit": cmd_ghreplay, "maintain": maintain}  # each job's command, as cmd_install maps it
+
 
 @unittest.skipUnless(sys.platform == "darwin", "launchd exists only on macOS")
 class TestJobPath(unittest.TestCase):
@@ -26,8 +28,9 @@ class TestJobPath(unittest.TestCase):
         return plistlib.loads(plist.read_bytes())
 
     def test_every_job_runs_with_the_folder_holding_gh(self):
-        for module in (cmd_ghreplay, maintain):
-            self.assertEqual("/opt/homebrew/bin", self.installed(module)["EnvironmentVariables"]["PATH"].split(":")[0])
+        for job in launchd.install_jobs():
+            with self.subTest(job=job.command):
+                self.assertEqual("/opt/homebrew/bin", self.installed(MODULES[job.command])["EnvironmentVariables"]["PATH"].split(":")[0])
 
 
 class TestSchedulingOffMac(unittest.TestCase):
