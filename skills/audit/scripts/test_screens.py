@@ -85,6 +85,7 @@ class OpenTests(unittest.TestCase):
         app = screens.start_app(".", SERVE)
         pids = [p.pid for p in app.procs]
         try:
+            screens._ready(app)
             title = app.send("Runtime.evaluate", {"expression": "document.title"})["result"]["value"]
             self.assertEqual(title, "Sample app")
             self.assertTrue(app.send("Page.navigate", {"url": "http://192.0.2.1/"}).get("errorText"))
