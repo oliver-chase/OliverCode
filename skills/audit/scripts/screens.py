@@ -7,6 +7,7 @@ Usage:
 `python3 -m http.server {port} --bind 127.0.0.1`. The repo's start command must serve made-up data only. It runs sealed, and Chrome runs in
 a new profile folder with every address but this computer's refused (a dead proxy) and stand-ins on PATH for `open`, `osascript`, `lp` and `pbcopy`.
 A start that cannot prove the refusal is "App not opened", never a pass. stop_app ends both processes and removes the folder.
+audit first loads and reloads the app and waits RELOAD_WAIT seconds: one that stopped is named "the app stopped after a reload", and is started again before each later load. An address that answers an error is waited on as not started, and after WAIT seconds opened on that answer and noted in "Not checked".
 press_controls loads the app fresh for each control it finds by standard roles (visible, enabled, so open dialogs count), presses it once and counts a DOM or field change, focus move, scroll,
 route change, dialog, download, copy, print or submit as an effect. A control with no effect is dead, one that raises a page error is named with it. Limits leave controls unpressed, and the count says how many.
 probe_text_survival then types a marker into each form and leaves it by Cancel, Escape, a click outside, the reload shortcut and closing the window, and presses its save: a form that loses the marker (not warned first, not
@@ -18,6 +19,7 @@ Tests: python3 -m unittest test_screens   (from this scripts/ folder)
 """
 
 import contextlib
+import http.client
 import itertools
 import json
 import os
@@ -32,7 +34,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # OliverCode's lib
 from lib import agent_loop, intake, model
@@ -42,6 +44,8 @@ CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "goog
 STAND_INS = ("open", "osascript", "lp", "pbcopy")  # commands that open windows, print or copy, which a check must never run
 OUTSIDE = "http://192.0.2.1/"  # a documentation-only address, asked for to prove it is refused
 WAIT = 30  # seconds the app and Chrome get to answer
+RELOAD_WAIT = 5  # seconds after a reload the app is looked at again
+SCRATCH = ("-wal", "-shm", "-journal")  # the scratch files of SQLite, which the app makes again
 MAX_PRESSES = 100  # controls pressed in one run
 MAX_SECONDS = 120  # seconds one run of presses may take
 MAX_PROBES = 100  # form exits and saves tried in one run
@@ -173,6 +177,18 @@ class App:
         self.session = ""
         self.data = base / "data"  # SCREENS_DATA: the folder the app is asked to keep its data in
         self.restart = lambda: None
+        self.status = lambda: None  # the status of the address, or None when nothing answers
+        self.known: list[int] = []  # an error status the first address answered for all of WAIT, which counts as started
+        self.notes: list[str] = []  # what the start could not judge, for "Not checked"
+        self.stops = False  # the app stopped after a reload, so each load starts it again
+        self.volatile: set[str] = set()  # query keys whose value changes when the app starts again
+        self.last = ""  # the control pressed last
+        self.partial = None  # the rows of the check that is running
+
+    def up(self) -> bool:
+        """True when the address answers a page that is no error."""
+        code = self.status()
+        return code is not None and (code < 400 or code in self.known)
 
     def send(self, method: str, params: dict | None = None, session: str | None = None) -> dict:
         """The result of one Chrome command in the page, or the error it answered."""
@@ -276,22 +292,48 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         (base / "data").mkdir()
         env.update(PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}", PORT=str(port), SCREENS_DATA=str(base / "data"))
 
-        def launch():
+        known: list[int] = []
+        notes: list[str] = []
+
+        def status():
+            """The status of the address, a redirect followed only on this computer, or None when nothing answers."""
+            url = f"http://127.0.0.1:{port}/"
+            for _ in range(5):
+                parts = urlsplit(url)
+                try:
+                    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=2)
+                    conn.request("GET", urlunsplit(("", "", parts.path or "/", parts.query, "")))
+                    reply = conn.getresponse()
+                    code, where = reply.status, reply.getheader("Location")
+                    conn.close()
+                except (OSError, http.client.HTTPException):
+                    return None
+                if code not in (301, 302, 303, 307, 308) or not where:
+                    return code
+                url = urljoin(url, where)
+                if urlsplit(url).hostname not in ("127.0.0.1", "localhost"):
+                    return code
+            return code
+
+        def launch(first=False):
             with open(base / "app.log", "a") as log:
                 procs[0:1] = [subprocess.Popen(sealed, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)]
             end = time.time() + WAIT
             while True:
                 if (code := procs[0].poll()) is not None:
                     raise AppNotOpened(f"`{shlex.join(argv)}` exited {code}: {(base / 'app.log').read_text(errors='replace')[-400:].strip()}")
-                try:
-                    socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                answer = status()
+                if answer is not None and (answer < 400 or answer in known):
                     return
-                except OSError:
-                    if time.time() > end:
-                        raise AppNotOpened(f"`{shlex.join(argv)}` did not answer on port {port} in {WAIT} seconds")
-                    time.sleep(0.2)
+                if time.time() > end:
+                    if answer is None or not first:
+                        raise AppNotOpened(f"`{shlex.join(argv)}` did not answer a page on port {port} in {WAIT} seconds" + (f", it answered {answer}" if answer else ""))
+                    known.append(answer)  # shortcut: an address that never answers a page is taken as started after WAIT, upgrade when an app needs a longer wait
+                    notes.append(f"the address answered {answer} for {WAIT} seconds, so the app was opened on that answer and its pages may be errors")
+                    return
+                time.sleep(0.2)
 
-        launch()
+        launch(True)
         in_r, in_w = os.pipe()   # Chrome reads our commands on fd 3 and answers on fd 4
         out_r, out_w = os.pipe()
         pipe_ends = [in_r, in_w, out_r, out_w]
@@ -309,6 +351,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         app = App(base, procs, f"http://127.0.0.1:{port}/")
         app._to, app._from = in_w, out_r
         app.restart = lambda: (_stop(procs[:1]), launch())
+        app.status, app.known, app.notes = status, known, notes
         target = app.send("Target.createTarget", {"url": "about:blank"}, session="")
         app.session = app.send("Target.attachToTarget", {"targetId": target.get("targetId", ""), "flatten": True}, session="").get("sessionId", "")
         if not app.session:
@@ -347,13 +390,56 @@ def _info(app: App) -> dict:
     return _page(app, f"{PRESS_JS}(0, false)") or {}
 
 
-def _load(app: App, press: int = -1) -> None:
-    """Load the app's address again so each press starts from the app's own made-up data, then press control number `press` when it is 0 or more."""
-    app.send("Page.navigate", {"url": app.url})
+def _load(app: App, press: int = -1, path: str = "") -> None:
+    """Load the app's PATH again so each press starts from the app's own made-up data, then press control number `press` when it is 0 or more. An app that stops after a reload, or stopped, is started again first."""
+    if app.stops:
+        app.send("Page.navigate", {"url": "about:blank"})
+        app.restart()
+    elif app.procs[0].poll() is not None:
+        if app.last and (note := f"the app stopped after `{app.last}` was pressed") not in app.notes:
+            app.notes.append(note)
+        app.restart()
+    app.last = ""
+    app.send("Page.navigate", {"url": urljoin(app.url, path)})
     _ready(app)
     if press >= 0:
-        _page(app, f"{PRESS_JS}({press}, true)")
+        pressed = _page(app, f"{PRESS_JS}({press}, true)")
+        app.last = (pressed.get("control") if isinstance(pressed, dict) else "") or ""
         _ready(app)
+
+
+def _screen(app: App, screen: str) -> str:
+    """The screen's name without the query values that change when the app starts again."""
+    path, _, query = screen.partition("?")
+    kept = [q for q in query.split("&") if q and q.partition("=")[0] not in app.volatile]
+    return path + ("?" + "&".join(kept) if kept else "")
+
+
+def _blank(app: App, kind: str):
+    """The empty rows of check KIND, also kept in app.partial so the rows an interrupted check found are still read."""
+    probe = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+    app.partial = {"reload": False, "text": probe, "failure": probe,
+                   "press": {"pressed": 0, "unpressed": 0, "left": [], "screens": [], "effects": [], "dead": [], "errors": []},
+                   "layout": {"faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "left": 0, "not_checked": []}}[kind]
+    return app.partial
+
+
+def _reload_check(app: App) -> bool:
+    """Load, reload, wait RELOAD_WAIT seconds and see whether the app still runs and answers: one that stopped is marked in app.stops, so each later load starts it again. The app is started again,
+    and the query values that differ after it are kept in app.volatile. Returns True when the app stopped."""
+    _blank(app, "reload")
+    _load(app)
+    before = _page(app, "location.search") or ""
+    app.send("Page.reload")
+    _ready(app)
+    time.sleep(RELOAD_WAIT)
+    app.stops = app.partial = app.procs[0].poll() is not None or not app.up()
+    if not app.stops:
+        app.restart()
+    _load(app)
+    was, now = (dict(parse_qsl(q.lstrip("?"), keep_blank_values=True)) for q in (before, _page(app, "location.search") or ""))
+    app.volatile = {k for k in was.keys() | now.keys() if was.get(k) != now.get(k)}
+    return app.stops
 
 
 def _page(app: App, expression: str):
@@ -369,7 +455,7 @@ def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECO
     """Press each control once from a fresh load. Returns {"pressed", "unpressed", "left", "screens", "effects", "dead", "errors"}: "left" names the controls the limits
     leave, and those gone from their place before the press, and "unpressed" counts them; "screens" the paths reached, "effects" each press as {"screen", "control", "effect"}, "dead" and "errors" each {"screen", "control", "detail"}.
     A press that unloads the page is a navigation, an effect."""
-    result = {"pressed": 0, "unpressed": 0, "left": [], "screens": [], "effects": [], "dead": [], "errors": []}
+    result = _blank(app, "press")
     end = time.time() + seconds
     index, total = 0, 1
     while index < total:
@@ -384,10 +470,11 @@ def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECO
         total = info["total"]
         if index >= total:
             break
-        if info["screen"] not in result["screens"]:
-            result["screens"].append(info["screen"])
-        entry = {"screen": info["screen"], "control": info["control"], "detail": ""}
+        entry = {"screen": _screen(app, info["screen"]), "control": info["control"], "detail": ""}
+        if entry["screen"] not in result["screens"]:
+            result["screens"].append(entry["screen"])
         pressed = _page(app, f"{PRESS_JS}({index}, true)")
+        app.last = entry["control"]
         index += 1
         if _vanished(pressed):
             result["left"].append(entry["control"])
@@ -475,6 +562,7 @@ def _forms(app: App, seconds: float = MAX_SECONDS) -> list:
                 break
             _load(app, press)
             for g, form in enumerate(_page(app, f"{PROBE_JS}('list', 0)") or []):
+                form["screen"] = _screen(app, form["screen"])
                 if (key := (form["screen"], form["form"])) not in done:  # a form seen in an earlier state is probed once
                     done.add(key)
                     app.forms.append((press, g, form))
@@ -485,7 +573,7 @@ def probe_text_survival(app: App, limit: int = MAX_PROBES, seconds: float = MAX_
     """Type a marker into each form (one with a visible text field, in each state the controls open), leave it each of WAYS, then press its save and look again after a reload and a restart.
     Returns {"probed", "left", "lost", "not_checked"}: "left" counts what the limits skipped, "lost" has {"screen", "form", "what"}, "not_checked" says why a restart could not be judged.
     Text is kept when the app warned first or the marker is in the page again, its storage or the SCREENS_DATA folder; a restart is judged only when the app wrote to that folder."""
-    result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+    result = _blank(app, "text")
     end, marks = time.time() + seconds, itertools.count(1)
     for press, g, form in _forms(app):
         for way in (*WAYS, "save"):
@@ -535,17 +623,27 @@ def _grown(path: Path, data: bytes) -> bytes:
 
 
 def _hard_data(app: App, result: dict) -> None:
-    """Open the app on its SCREENS_DATA files damaged, emptied and made very large, one at a time, and name what breaks. The files are put back after, and the app started on them."""
-    saved = {p: p.read_bytes() for p in app.data.rglob("*") if p.is_file()}
-    if not saved:
-        result["not_checked"].append("damaged, empty and very large data: the app wrote nothing to SCREENS_DATA, so there is none to change")
+    """Open the app on its SCREENS_DATA files damaged, emptied and made very large, one at a time, and name what breaks: a page error, a blank page, an app that stops, cannot start or answers an error, and a file it
+    lost with no copy of its bytes in a new or changed file. SQLite scratch files are set aside during each state, and executable files (programs the start command wrote) are left alone. Every file is put back after, and the app started on them."""
+    files = {p: p.read_bytes() for p in app.data.rglob("*") if p.is_file()}
+    saved = {p: b for p, b in files.items() if not p.stat().st_mode & 0o111}
+    data = {p: b for p, b in saved.items() if not p.name.endswith(SCRATCH)}
+    if not data:
+        result["not_checked"].append("damaged, empty and very large data: the app wrote no data file other than scratch files or programs to SCREENS_DATA, so there is none to change")
         return
+
+    def settle():
+        for p in app.data.rglob("*"):
+            if p.is_file() and (p not in files or p.name.endswith(SCRATCH)):
+                p.unlink()
+
     changes = {"damaged data": lambda p, b: b"\0{[" + b[:len(b) // 2], "empty data": lambda p, b: b"", "very large data": _grown}
     try:
         for state, change in changes.items():
             _stop(app.procs[:1])
+            settle()
             result["probed"] += 1
-            changed = {p: change(p, b) for p, b in saved.items()}
+            changed = {p: change(p, b) for p, b in data.items()}
             for p, b in changed.items():
                 p.write_bytes(b)
             try:
@@ -554,19 +652,24 @@ def _hard_data(app: App, result: dict) -> None:
                 result["lost"].append({"screen": "/", "form": state, "what": "the app did not start"})
                 continue
             script = app.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS_JS}).get("identifier")
-            _load(app)
+            app.send("Page.navigate", {"url": app.url})
+            _ready(app)
             time.sleep(0.5)
             got = _page(app, f"({{errs: window.__errs || [], blank: {BLANK_JS}}})") or {}
             app.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": script})
             what = ([f"raised a page error: {got['errs'][0]}"] if got.get("errs") else []) + (["left a blank page"] if got.get("blank") else [])
-            if state != "empty data" and any(not p.exists() or p.read_bytes() != b for p, b in changed.items()):
+            if app.procs[0].poll() is not None:
+                what.append("stopped")
+            elif (code := app.status()) is not None and code >= 400 and code not in app.known:
+                what.append(f"answered {code}")
+            now = {p: p.read_bytes() for p in app.data.rglob("*") if p.is_file() and not p.stat().st_mode & 0o111}
+            fresh = [b for p, b in now.items() if changed.get(p) != b]  # what is new or changed since the app opened
+            if state != "empty data" and any(now.get(p) != b and not any(b in f for f in fresh) for p, b in changed.items()):
                 what.append("rewrote or removed the data it opened")
             result["lost"] += [{"screen": "/", "form": state, "what": w} for w in what]
     finally:
         _stop(app.procs[:1])
-        for p in app.data.rglob("*"):
-            if p.is_file() and p not in saved:
-                p.unlink()
+        settle()
         for p, b in saved.items():
             p.write_bytes(b)
         app.restart()
@@ -576,7 +679,7 @@ def probe_failure_states(app: App, limit: int = MAX_PROBES, seconds: float = MAX
     """Break the app on purpose. Press each form's save with the connection cut: a save that makes a request and shows nothing and asks nothing is named. Open the app on the SCREENS_DATA files damaged,
     emptied and made very large, and press each control with no connection. Returns {"probed", "left", "lost", "not_checked"} as probe_text_survival does: a "lost" row is {"screen", "form", "what"},
     "form" the data state or `no connection`. A state the app cannot be put into (it wrote no data) is in "not_checked". SCREENS_DATA is as it was after."""
-    result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+    result = _blank(app, "failure")
     end = time.time() + seconds
     for press, g, form in _forms(app):
         if result["probed"] >= limit or time.time() > end:
@@ -611,7 +714,7 @@ def probe_failure_states(app: App, limit: int = MAX_PROBES, seconds: float = MAX
             result["not_checked"].append(f"`{names[press]}` with no connection: not pressed, no control was there")
         elif isinstance(pressed, dict):
             what = [f"raised a page error: {pressed['errors'][0]}"] if pressed["errors"] else ["left a blank page"] if blank else []
-            result["lost"] += [{"screen": pressed["screen"], "form": "no connection", "what": f"`{pressed['control']}` {w}"} for w in what]
+            result["lost"] += [{"screen": _screen(app, pressed["screen"]), "form": "no connection", "what": f"`{pressed['control']}` {w}"} for w in what]
     return result
 
 
@@ -641,7 +744,7 @@ def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
     "faults" are {"screen", "control", "what"} for a page past the screen edge or an id used twice (a box that scrolls on its own is not named), "unreached" the same for controls Tab never reaches,
     "sizes" counts font sizes, "parts" counts each look of a button, link or field, "popups" maps each look of a pop-up to the controls that open it, "left" counts the controls past the limit or time
     whose pop-ups were not looked for, "not_checked" says what could not be judged."""
-    result = {"faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "left": 0, "not_checked": []}
+    result = _blank(app, "layout")
     end, seen = time.time() + seconds, {}
     try:
         for path in paths:
@@ -650,8 +753,7 @@ def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
                     result["not_checked"].append(f"`{path}` at {width} wide in {scheme}: the time ran out")
                     continue
                 _at(app, width, scheme)
-                app.send("Page.navigate", {"url": urljoin(app.url, path)})
-                _ready(app)
+                _load(app, path=path)
                 got = _page(app, LAYOUT_JS)
                 if not isinstance(got, dict):
                     raise AppNotOpened("Chrome gave no answer from the page")
@@ -740,8 +842,8 @@ def _wrong_lines(effects, clauses):
 
 def audit(repo, bodies=()):
     """The record of a screens audit of REPO: start the app, press every control, check each against the Controls lines of BODIES (story texts) and run the repo's drawing comparison.
-    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, not_checked, design (lines to judge, not filed), comparison (a failure's output, or a "did not run" reason, else "")."""
-    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "not_checked": [], "design": [], "comparison": ""}
+    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, not_checked, unfinished (each check that did not finish or run, with why; the rows found stay), design (lines to judge, not filed), comparison (a failure's output, or a "did not run" reason, else "")."""
+    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "not_checked": [], "unfinished": [], "design": [], "comparison": ""}
     command = app_command(repo)
     if not command:
         likely = detect_command(repo)
@@ -758,16 +860,24 @@ def audit(repo, bodies=()):
     except AppNotOpened as err:
         rec["gap"] = gap_line(str(err), "fix the `screenApp` command or this computer, then run it again")
         return rec
+    done, stop = {}, ""
+    checks = (("the reload check", "reload", lambda: _reload_check(app)), ("pressing controls", "press", lambda: press_controls(app)),
+              ("form exits and saves", "text", lambda: probe_text_survival(app)), ("failure checks", "failure", lambda: probe_failure_states(app)),
+              ("layout and pop-ups", "layout", lambda: probe_layout(app, done["press"]["screens"] or ("/",))))
     try:
-        found = press_controls(app)
-        kept = probe_text_survival(app)
-        broke = probe_failure_states(app)
-        look = probe_layout(app, found["screens"] or ("/",))
-    except AppNotOpened as err:
-        rec["gap"] = gap_line(str(err), "run it again")
-        return rec
+        for name, kind, run in checks:
+            if stop:
+                done[kind] = _blank(app, kind)
+                rec["unfinished"].append(f"{name}: not run, the app could not be started again")
+                continue
+            try:
+                done[kind] = run()
+            except AppNotOpened as err:
+                done[kind], stop = app.partial, str(err)
+                rec["unfinished"].append(f"{name}: did not finish, {err}")
     finally:
         stop_app(app)
+    found, kept, broke, look = (done[k] for k in ("press", "text", "failure", "layout"))
     if app.untried:
         broke["not_checked"].append("forms behind the controls the time limit passed: " + ", ".join(f"`{c}`" for c in app.untried))
     skipped = [f"{n} {what} not run (limits)" for n, what in ((kept["left"], "form exits and saves"), (broke["left"], "failure checks"), (look["left"], "pop-up controls")) if n]
@@ -775,8 +885,9 @@ def audit(repo, bodies=()):
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
     rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
-               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"] + skipped, design=_design(look),
-               wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
+               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"] + skipped + [*app.notes], design=_design(look),
+               wrong=[{"screen": "/", "control": "page reload", "what": "the app stopped after a reload"}] * done["reload"]
+               + [{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
                + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"] + broke["lost"]] + look["faults"] + look["unreached"])
     rec["comparison"] = agent_loop.sandbox_check(repo, story) if agent_loop.sandbox_check_command(repo, story) else "did not run: no `sandboxCheck` command is named, or it names no drawing"
     return rec
@@ -787,9 +898,11 @@ def table(rec):
     if not rec["opened"]:
         return f"{rec['gap']}\nDid not run: every screen check"
     rows = ["| Screen | Control | What is wrong |", "|---|---|---|"] + [f"| {w['screen']} | `{w['control']}` | {w['what']} |" for w in rec["wrong"]]
+    unfinished = rec.get("unfinished") or []
     comparison = rec["comparison"]
     result = "passed" if not comparison else comparison if comparison.startswith("did not run") else f"did not pass: {comparison}"
-    return "\n".join([*(rows if rec["wrong"] else ["Nothing wrong found."]),
+    return "\n".join([*(rows if rec["wrong"] else [] if unfinished else ["Nothing wrong found."]),
+                      *([f"Did not finish: {'; '.join(unfinished)}."] if unfinished else []),
                       f"Screens reached: {', '.join(rec['screens']) or 'none'}. Pressed {rec['pressed']} controls.",
                       f"Left unpressed: {', '.join(f'`{c}`' for c in rec['left']) or 'none'}.",
                       f"No line: {', '.join(f'`{c}`' for c in rec['no_line']) or 'none'}.",

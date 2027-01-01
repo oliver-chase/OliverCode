@@ -59,6 +59,40 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 """
 
+QUIRKS = """
+import http.server, json, os, sys, threading, time
+port, mode = int(sys.argv[1]), sys.argv[2]
+data, born = os.environ["SCREENS_DATA"], time.time()
+notes, flag = os.path.join(data, "notes.json"), os.path.join(data, "quit.flag")
+if os.path.exists(flag): sys.exit(1)
+if os.path.exists(notes):
+    held = open(notes, "rb").read()
+    try: json.loads(held)
+    except ValueError:
+        if mode != "loses": open(notes + ".bak", "wb").write(held)
+        open(notes, "w").write("[]")
+else: open(notes, "w").write("[]")
+BODY = b"<body><button onclick=\\"fetch('/quit')\\">Quit</button><button>Other</button>" if mode == "quits" else b"<body><button>Go</button>"
+class H(http.server.BaseHTTPRequestHandler):
+    pages = 0
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/quit":
+            open(flag, "w").close(); threading.Timer(0.3, lambda: os._exit(0)).start()
+        if mode == "stops" and self.path == "/" and "Chrome" in self.headers.get("User-Agent", ""):
+            H.pages += 1  # the first page is the load, the second a reload
+            if H.pages == 2: threading.Timer(3, lambda: os._exit(0)).start()
+        code = 403 if mode == "slow" and time.time() - born < 2 else 404 if mode == "error" else 200
+        self.send_response(code); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(BODY)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+"""
+
+
+def _quirk(mode):
+    """The start command of the app that QUIRKS makes act as `mode`."""
+    return ["python3", "-c", QUIRKS, "{port}", mode]
+
+
 WHY_NOT = "skipped inside a sealed run" if _sealed_inside() else "" if any(shutil.which(c) for c in screens.CHROMES) else "no Chrome"
 
 
@@ -94,6 +128,20 @@ class OpenTests(unittest.TestCase):
             screens.stop_app(app)
         self.assertFalse(app.base.exists())
         self.assertFalse(any(alive(p) for p in pids))
+        app = screens.start_app(".", _quirk("slow"))  # 403 for 2 seconds after each start
+        try:
+            app.restart()
+            self.assertEqual(app.status(), 200)
+        finally:
+            screens.stop_app(app)
+        with mock.patch.object(screens, "WAIT", 3):
+            app = screens.start_app(".", _quirk("error"))
+            try:
+                self.assertEqual((app.known, [n for n in app.notes if "404" in n] != []), ([404], True))
+                app.restart()  # a later start takes that answer at once
+                self.assertEqual(app.status(), 404)
+            finally:
+                screens.stop_app(app)
 
     def test_not_opened_says_why_and_leaves_no_folder(self):
         if WHY_NOT:
@@ -146,19 +194,41 @@ class OpenTests(unittest.TestCase):
             self.assertEqual(screens.press_controls(app)["pressed"], 1)
         finally:
             screens.stop_app(app)
+        app = screens.start_app(".", _quirk("stops"))
+        try:
+            self.assertTrue(screens._reload_check(app))
+            pid = app.procs[0].pid
+            screens._load(app)
+            self.assertNotEqual(app.procs[0].pid, pid)
+            self.assertIsNone(app.procs[0].poll())
+        finally:
+            screens.stop_app(app)
+        with mock.patch.object(screens, "app_command", return_value=_quirk("stops")), mock.patch.object(screens.agent_loop, "sandbox_check_command", return_value=""):
+            rec = screens.audit(".")
+        self.assertEqual([w["what"] for w in rec["wrong"]], ["the app stopped after a reload"])
+        self.assertEqual(rec["unfinished"], [])
+        with mock.patch.object(screens, "app_command", return_value=_quirk("quits")), mock.patch.object(screens.agent_loop, "sandbox_check_command", return_value=""):
+            rec = screens.audit(".")
+        self.assertEqual(rec["pressed"], 1)  # `Quit` was pressed, then the app would not start again for `Other`
+        self.assertEqual(len(rec["unfinished"]), 4)
+        self.assertRegex(rec["unfinished"][0], "^pressing controls: did not finish, App not opened: ")
+        self.assertIn("layout and pop-ups: not run", rec["unfinished"][3])
+        text = screens.table(rec)
+        self.assertIn("Did not finish: pressing controls", text)
+        self.assertNotIn("Nothing wrong found.", text)
 
     def test_a_probe_past_its_limit_is_counted_and_named_in_not_checked(self):
         found = {"screens": ["/"], "pressed": 5, "left": [], "effects": [], "dead": [], "errors": []}
         kept, broke = {"left": 3, "lost": [], "not_checked": []}, {"left": 0, "lost": [], "not_checked": []}
         look = {"left": 2, "faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "not_checked": []}
-        app = mock.MagicMock(untried=[])
-        with mock.patch.object(screens, "app_command", return_value=["app"]), mock.patch.object(screens, "_chrome", return_value="chrome"), \
+        app = mock.MagicMock(untried=[], notes=["the address answered 404 for 30 seconds"])
+        with mock.patch.object(screens, "_reload_check", return_value=False), mock.patch.object(screens, "app_command", return_value=["app"]), mock.patch.object(screens, "_chrome", return_value="chrome"), \
                 mock.patch.object(screens, "start_app", return_value=app), mock.patch.object(screens, "stop_app"), \
                 mock.patch.object(screens, "press_controls", return_value=found), mock.patch.object(screens, "probe_text_survival", return_value=kept), \
                 mock.patch.object(screens, "probe_failure_states", return_value=broke), mock.patch.object(screens, "probe_layout", return_value=look), \
                 mock.patch.object(screens.agent_loop, "sandbox_check_command", return_value=""):
             rec = screens.audit(os.devnull)
-        self.assertIn("Not checked: 3 form exits and saves not run (limits); 2 pop-up controls not run (limits).", screens.table(rec))
+        self.assertIn("Not checked: 3 form exits and saves not run (limits); 2 pop-up controls not run (limits); the address answered 404 for 30 seconds.", screens.table(rec))
         if WHY_NOT:
             return
         app = screens.start_app(".", _page_server("<body><button>A</button><button>B</button><button>C</button>"))
@@ -249,6 +319,17 @@ class OpenTests(unittest.TestCase):
         self.assertIn("bad data", fragile[0][1])
         ignores = broken("ignore")  # an app that keeps no data cannot be put into the hard states
         self.assertEqual(len(ignores["not_checked"]), 1)
+        for mode, lost in (("copies", []), ("loses", ["damaged data", "very large data"])):
+            app = screens.start_app(".", _quirk(mode))
+            wal = app.data / "notes.db-wal"
+            try:
+                wal.write_bytes(b"scratch")
+                result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+                screens._hard_data(app, result)
+                self.assertEqual([d["form"] for d in result["lost"] if "rewrote" in d["what"]], lost)
+                self.assertEqual((wal.read_bytes(), (app.data / "notes.json").read_bytes(), sorted(p.name for p in app.data.iterdir())), (b"scratch", b"[]", ["notes.db-wal", "notes.json"]))
+            finally:
+                screens.stop_app(app)
 
     def test_layout_faults_are_named_once_and_a_scrolling_box_is_not(self):
         rows = {"over": 0, "who": [], "ids": [["twice", 2]], "sizes": {}, "parts": {}, "popups": []}
