@@ -407,8 +407,6 @@ class TestTurnGrowth(unittest.TestCase):
         self.assertEqual(3, agent_loop.builders())
 
 class TestEasedLoad(unittest.TestCase):
-    pass
-
     def test_the_builds_own_overload_lowers_its_processes_holds_starts_and_puts_them_back_within_the_cores(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         load = mock.Mock(return_value=(13.0, 0, 0))

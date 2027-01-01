@@ -15,7 +15,7 @@ launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cli, cmd_ghreplay, cmd_install, health_machine, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
 
 
-class TestRootFlag(unittest.TestCase):
+class TestRetiredAndInvalidCommands(unittest.TestCase):
     def test_retired_conform_command_exits_cleanly(self):
         result = _launch("conform")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

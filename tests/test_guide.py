@@ -29,8 +29,9 @@ class TestTour(unittest.TestCase):
         rows = cmd_guide.gate_rows(REPO_ROOT)
         self.assertTrue(rows)
         self.assertFalse({"Check", "Validation", "Daily record"} & {name for name, _ in rows})
-        for cmd, path in (("sync-hooks", "cmd_fleet.py"), ("update", "update_state.py"), ("uninstall", "cmd_install.py"), ("gh-limit", "cmd_repo.py"), ("board", "intake.py")):
-            self.assertEqual(f"scripts/lib/{path}", cmd_guide._lives(REPO_ROOT, cmd), cmd)
+        for cmd, fn in (("sync-hooks", "command_sync_hooks"), ("update", "command_update"), ("uninstall", "command_uninstall"), ("gh-limit", "command_gh_limit"), ("board", "command_fit")):
+            lives = cmd_guide._lives(REPO_ROOT, cmd)  # the file must exist and hold the command's function, wherever it moves
+            self.assertIn(f"def {fn}(", (REPO_ROOT / lives).read_text(encoding="utf-8"), cmd)
 
     def test_every_listed_command_exists_and_every_listed_guard_and_job_is_explained(self):
         listed = [name.split()[0] for _, names in cmd_guide.COMMAND_SETS for name in names.split(" · ")]

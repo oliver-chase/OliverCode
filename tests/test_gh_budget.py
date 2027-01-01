@@ -54,7 +54,7 @@ class TestWriteCap(Isolated):
         with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 2), mock.patch.object(gh_budget, "DRAIN_WRITES_PER_HOUR", 5):
             self.assertIn("Send fewer writes", gh_budget.reserve_write(lane="drain", count=3))
 
-    def test_a_bad_budget_value_does_not_fail_the_import(self):
+    def test_a_bad_budget_value_falls_back_to_the_default(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_WRITES_PER_HOUR": "lots"}):
             self.assertEqual(7, gh_budget._env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 7))
 

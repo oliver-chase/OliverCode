@@ -82,7 +82,7 @@ class TestLeakScan(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("notes.md", out.getvalue())
         self.assertEqual(git(dest, "rev-list", "--count", "HEAD").stdout.strip(), "1")
-        self.assertEqual(git(dest, "log", "-1", "--format=%an <%ae>").stdout.strip(), "OliverCode Release <" + leak_scan.NEUTRAL_AUTHOR[1] + ">")
+        self.assertEqual(git(dest, "log", "-1", "--format=%an <%ae>").stdout.strip(), leak_scan.NEUTRAL_AUTHOR[0] + " <" + leak_scan.NEUTRAL_AUTHOR[1] + ">")
 
     def test_this_repo_has_no_hit_in_a_tracked_file(self):  # #1716: tracked files only, so no commit diff is read
         ids = leak_scan.identifiers(REPO_ROOT)[0]

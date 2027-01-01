@@ -3,16 +3,13 @@
 import json
 import os
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, quiet, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-import claude_settings  # noqa: E402
-import cli  # noqa: E402
+from lib import claude_settings, cli  # noqa: E402
 
 
 LEGACY = "mcp__ccd_session_mgmt__archive_session"

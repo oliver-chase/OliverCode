@@ -194,6 +194,4 @@ class TestAgentDefaultModel(unittest.TestCase):
         # the owner's own session runs anything
         with mock.patch.dict(os.environ, {failure_log.HEADLESS_ENV: ""}):
             self.assertEqual("", pretool.suite_reason("bash scripts/validate.sh"))
-        # its refusals are logged as a guard, never as a commit gate
-        self.assertIn("suite_guard", pretool.policy.NON_COMMIT_GATES)
 

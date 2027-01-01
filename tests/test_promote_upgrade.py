@@ -58,12 +58,12 @@ class TestPromoteUpgrade(test_land.PromoteBase):
         git(clone, "update-ref", "HEAD", made)
         git(clone, "update-ref", "refs/remotes/origin/main", made)
         git(clone, "remote", "add", "origin", str(REPO_ROOT))
-        # The rehearsal's git starts `maintenance run --auto --detach` in its sandbox repos, which writes a commit-graph after the git call returns; the script's exit trap removes the sandbox while that write runs (#2368)
         # health would measure this computer's processes and its whole temp folder: it gets an
         # empty folder and a `top` that fails
         fakes = temp_dir(self)
         (fakes / "top").write_text("#!/bin/sh\nexit 1\n")
         (fakes / "top").chmod(0o755)
+        # The rehearsal's git starts `maintenance run --auto --detach` in its sandbox repos, which writes a commit-graph after the git call returns; the script's exit trap removes the sandbox while that write runs (#2368)
         no_background = dict(
             os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto",
             GIT_CONFIG_VALUE_0="false", TMPDIR=str(temp_dir(self)),

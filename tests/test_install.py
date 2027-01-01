@@ -590,9 +590,13 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         cmd_install.command_uninstall(self.root)
         self.assertEqual("mine", link.read_text())
 
-    def test_the_role_agent_is_linked_and_lists_only_read_grep_glob_tools(self):
-        source = REPO_ROOT / "core" / "agents" / "read-roles.md"  # the real file: a removed tools line fails here
-        self.assertEqual(["tools: Read, Grep, Glob"], [line for line in source.read_text().splitlines() if line.startswith("tools:")])
+    def test_every_agent_file_lists_only_read_grep_glob_tools_and_the_role_agent_is_linked(self):
+        agents = sorted((REPO_ROOT / "core" / "agents").glob("*.md"))
+        self.assertTrue(agents)
+        for agent in agents:  # the real files: a tools line that gains Bash or Edit fails here
+            with self.subTest(agent=agent.name):
+                self.assertEqual(["tools: Read, Grep, Glob"], [line for line in agent.read_text().splitlines() if line.startswith("tools:")])
+        source = REPO_ROOT / "core" / "agents" / "read-roles.md"
         agents_dir = self.root / "core" / "agents"
         agents_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(source, agents_dir / source.name)
