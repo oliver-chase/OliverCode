@@ -364,19 +364,10 @@ def _needs_gap(repo: Path, oc_root: Path) -> Gap | None:
 
 def _read_github(stop: dict, requirement: str, read) -> Gap | None:
     """What `read()` finds for one requirement, or a skipped Gap once GitHub is on hold or a read has failed (#1834). The first
-    failure sets stop["why"], so no later GitHub read is made in the run. When parallel reads run, the lock guards the check and set,
+    failure sets stop["why"], so no later GitHub read is made in the run. `stop["_lock"]` guards the check and set,
     never during the read itself."""
-    lock = stop.get("_lock")
-    if lock:
-        lock.acquire()
-    try:
-        if stop["why"]:
-            reason = stop["why"]
-        else:
-            reason = None
-    finally:
-        if lock:
-            lock.release()
+    with stop["_lock"]:
+        reason = stop["why"] or None
     if reason is None:
         try:
             return read()
@@ -384,15 +375,10 @@ def _read_github(stop: dict, requirement: str, read) -> Gap | None:
             from lib import gh_budget
             if gh_budget.is_limit(str(exc)):
                 gh_budget.note_limit(who="health", resources=gh_budget.limit_resources("gh", str(exc)))
-            if lock:
-                lock.acquire()
-            try:
+            with stop["_lock"]:
                 if not stop["why"]:
                     stop["why"] = f"the GitHub read failed ({exc})"
-            finally:
-                if lock:
-                    lock.release()
-            reason = stop["why"]
+                reason = stop["why"]
     return Gap(requirement, f"{reason}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
 
 

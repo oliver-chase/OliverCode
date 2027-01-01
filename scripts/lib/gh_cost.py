@@ -21,6 +21,7 @@ HOURLY_LIMIT = 5000
 
 
 def _read_rows(now: float, window: int) -> list[dict]:
+    """Cost-log rows stamped within `window` seconds of `now`; lines that are not JSON are skipped."""
     rows = []
     try:
         for line in saved_state.path(COST_LOG).read_text(encoding="utf-8").splitlines():

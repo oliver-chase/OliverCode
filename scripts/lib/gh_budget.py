@@ -453,4 +453,5 @@ def points_refusal(fetch=None, now: float | None = None) -> str:
 
 
 def is_limit(text: str) -> bool:
+    """Whether `text` reads as a GitHub rate-limit message."""
     return bool(LIMIT_TEXT.search(text or ""))

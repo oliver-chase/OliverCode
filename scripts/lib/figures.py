@@ -145,6 +145,7 @@ def usage_stops(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
 
 
 def count_words(names: list[str]) -> str:
+    """Each distinct name with its count, most frequent first, ties by name: "a 2, b 1"."""
     return ", ".join(f"{name} {names.count(name)}" for name in sorted(set(names), key=lambda n: (-names.count(n), n)))
 
 

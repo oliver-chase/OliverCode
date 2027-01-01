@@ -159,6 +159,7 @@ def trim(path: Path, keep: int = KEEP_LINES) -> None:
 
 
 def entries() -> list[tuple[str, str, str, str]]:
+    """The (when, repo, gate, reason) rows of the log; a line without exactly 4 tab-separated fields is skipped."""
     path = log_path()
     if not path.is_file():
         return []

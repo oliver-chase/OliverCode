@@ -167,7 +167,7 @@ class GitHubStandards(HealthBase):
         with mock.patch.object(subprocess, "run", side_effect=fake_run) as run, \
                 mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=board_error, return_value={}) as read, \
                 mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=list(problems)):
-            gaps = health_standards._github_gaps(self.repo, {"why": stop})
+            gaps = health_standards._github_gaps(self.repo, {"why": stop, "_lock": threading.Lock()})
         return gaps, run, read
 
     def test_a_board_that_differs_and_a_kept_branch_each_fail_with_their_fix(self):
