@@ -599,10 +599,18 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
 
 
 def default_branch_config(cwd: str, key: str):
-    """The value of `key` in docs/backlog-config.json as the default branch holds it, so a builder's own branch cannot change it, else None."""
+    """The value of `key` in docs/backlog-config.json as the default branch holds it, so a builder's own branch cannot change it, else None.
+    A repo that keeps the file out of git has it only in the main checkout, which is read then, and never the worktree's copy."""
     shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    text = shown.stdout if shown.returncode == 0 else None
+    if text is None and gitfiles.run(cwd, "check-ignore", "-q", "docs/backlog-config.json").returncode == 0:
+        common = gitfiles.run(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        try:
+            text = (Path(common.stdout.strip()).parent / "docs" / "backlog-config.json").read_text() if common.returncode == 0 else None
+        except OSError:
+            text = None
     try:
-        return json.loads(shown.stdout).get(key) if shown.returncode == 0 else None
+        return json.loads(text).get(key) if text else None
     except (ValueError, AttributeError):
         return None
 

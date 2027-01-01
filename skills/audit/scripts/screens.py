@@ -45,6 +45,7 @@ WAIT = 30  # seconds the app and Chrome get to answer
 MAX_PRESSES = 100  # controls pressed in one run
 MAX_SECONDS = 120  # seconds one run of presses may take
 MAX_PROBES = 100  # form exits and saves tried in one run
+QUIET = 1.2  # seconds the number of controls must stay the same before a page counts as drawn
 LARGE = 20_000_000  # bytes a very large data file grows to
 WIDTHS = (360, 768, 1024, 1440, 1920)  # pixels wide a screen is measured at, each in light and dark
 LOOK = (1024, "light")  # the width and scheme the component system is measured at
@@ -162,7 +163,8 @@ class App:
 
     def __init__(self, base: Path, procs: list[subprocess.Popen], url: str):
         self.base, self.procs, self.url = base, procs, url
-        self.chrome_pid = 0
+        self.forms = None  # the walk of _forms, made once
+        self.untried: list[str] = []  # the controls that walk did not open
         self._to = self._from = -1
         self._buf = b""
         self._id = 0
@@ -302,7 +304,6 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         app = App(base, procs, f"http://127.0.0.1:{port}/")
         app._to, app._from = in_w, out_r
         app.restart = lambda: (_stop(procs[:1]), launch())
-        app.chrome_pid = procs[1].pid
         target = app.send("Target.createTarget", {"url": "about:blank"}, session="")
         app.session = app.send("Target.attachToTarget", {"targetId": target.get("targetId", ""), "flatten": True}, session="").get("sessionId", "")
         if not app.session:
@@ -323,9 +324,20 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
 
 
 def _ready(app: App) -> None:
+    """Wait until the page is complete and its number of controls has not changed for QUIET seconds, so controls drawn after a fetch are there."""
     end = time.time() + WAIT
-    while time.time() < end and _page(app, "document.readyState") != "complete":
+    count, since = None, time.time()
+    while time.time() < end:
+        now = _page(app, f"document.readyState === 'complete' ? {PRESS_JS}(0, false).then(r => r.total) : -1")
+        if now != count:
+            count, since = now, time.time()
+        elif now != -1 and time.time() - since >= QUIET:
+            return
         time.sleep(0.1)
+
+
+def _info(app: App) -> dict:
+    return _page(app, f"{PRESS_JS}(0, false)") or {}
 
 
 def _load(app: App, press: int = -1) -> None:
@@ -435,17 +447,23 @@ def _save_lost(app: App, press: int, g: int, marker: str, form: str, not_checked
     return "" if _seen(app, marker, press) else "a restart"
 
 
-def _forms(app: App):
-    """Each form once, as (the control pressed to reach it or -1, its number on that page, its {"screen", "form"}), from a fresh load. The caller loads the page again before it uses one."""
-    done = set()
-    _load(app)
-    total = (_page(app, f"{PRESS_JS}(0, false)") or {}).get("total", 0)
-    for press in range(-1, total):
-        _load(app, press)
-        for g, form in enumerate(_page(app, f"{PROBE_JS}('list', 0)") or []):
-            if (key := (form["screen"], form["form"])) not in done:  # a form seen in an earlier state is probed once
-                done.add(key)
-                yield press, g, form
+def _forms(app: App, seconds: float = MAX_SECONDS) -> list:
+    """Each form once, as (the control pressed to reach it or -1, its number on that page, its {"screen", "form"}). One walk serves both probes: it stops at SECONDS and names
+    the controls it did not open in app.untried. The caller loads the page again before it uses a form."""
+    if app.forms is None:
+        app.forms, done, end = [], set(), time.time() + seconds
+        _load(app)
+        info = _info(app)
+        for press in range(-1, info.get("total", 0)):
+            if time.time() > end:
+                app.untried = (info.get("names") or [])[max(press, 0):]
+                break
+            _load(app, press)
+            for g, form in enumerate(_page(app, f"{PROBE_JS}('list', 0)") or []):
+                if (key := (form["screen"], form["form"])) not in done:  # a form seen in an earlier state is probed once
+                    done.add(key)
+                    app.forms.append((press, g, form))
+    return app.forms
 
 
 def probe_text_survival(app: App, limit: int = MAX_PROBES, seconds: float = MAX_SECONDS) -> dict:
@@ -489,18 +507,30 @@ def _offline(app: App):
         app.send("Network.emulateNetworkConditions", {**conditions, "offline": False})
 
 
+def _grown(path: Path, data: bytes) -> bytes:
+    """DATA grown past LARGE bytes: a JSON file by its own rows, so it still parses, any other file by repeating it."""
+    try:
+        rows = json.loads(data) if path.suffix == ".json" else None
+    except ValueError:
+        rows = None
+    if isinstance(rows, (list, dict)) and rows:
+        times = LARGE // len(json.dumps(rows)) + 1
+        return json.dumps(rows * times if isinstance(rows, list) else {f"{k}-{i}": v for i in range(times) for k, v in rows.items()}).encode()
+    return (data or b"0") * (LARGE // max(len(data), 1) + 1)
+
+
 def _hard_data(app: App, result: dict) -> None:
     """Open the app on its SCREENS_DATA files damaged, emptied and made very large, one at a time, and name what breaks. The files are put back after, and the app started on them."""
     saved = {p: p.read_bytes() for p in app.data.rglob("*") if p.is_file()}
     if not saved:
         result["not_checked"].append("damaged, empty and very large data: the app wrote nothing to SCREENS_DATA, so there is none to change")
         return
-    changes = {"damaged data": lambda b: b"\0{[" + b[:len(b) // 2], "empty data": lambda b: b"", "very large data": lambda b: (b or b"0") * (LARGE // max(len(b), 1))}
+    changes = {"damaged data": lambda p, b: b"\0{[" + b[:len(b) // 2], "empty data": lambda p, b: b"", "very large data": _grown}
     try:
         for state, change in changes.items():
             _stop(app.procs[:1])
             result["probed"] += 1
-            changed = {p: change(b) for p, b in saved.items()}
+            changed = {p: change(p, b) for p, b in saved.items()}
             for p, b in changed.items():
                 p.write_bytes(b)
             try:
@@ -552,7 +582,7 @@ def probe_failure_states(app: App, limit: int = MAX_PROBES, seconds: float = MAX
             result["lost"].append({"screen": form["screen"], "form": form["form"], "what": "a failed save says nothing"})
     _hard_data(app, result)
     _load(app)
-    total = (_page(app, f"{PRESS_JS}(0, false)") or {}).get("total", 0)
+    total = _info(app).get("total", 0)
     for press in range(min(total, limit)):
         if time.time() > end:
             result["left"] += total - press
@@ -686,6 +716,11 @@ def audit(repo, bodies=()):
         rec["gap"] = gap_line("App not opened: no `screenApp` command is named, so nothing was run", hint)
         return rec
     try:
+        _chrome()
+    except AppNotOpened as err:
+        rec["gap"] = gap_line(str(err), "install Chrome, then run it again")
+        return rec
+    try:
         app = start_app(repo, command)
     except AppNotOpened as err:
         rec["gap"] = gap_line(str(err), "fix the `screenApp` command or this computer, then run it again")
@@ -700,6 +735,8 @@ def audit(repo, bodies=()):
         return rec
     finally:
         stop_app(app)
+    if app.untried:
+        broke["not_checked"].append("forms behind the controls the time limit passed: " + ", ".join(f"`{c}`" for c in app.untried))
     wrong, bare = _wrong_lines(found["effects"], _clauses(bodies))
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""

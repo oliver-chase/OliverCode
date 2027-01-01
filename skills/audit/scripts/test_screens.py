@@ -1,8 +1,11 @@
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
@@ -107,6 +110,15 @@ class OpenTests(unittest.TestCase):
         for part in ("Nothing wrong found.", "Left unpressed: `Later`.", "No line: `Help`.", "Drawing comparison: did not pass: `cmp` exited 1"):
             self.assertIn(part, screens.table(rec))
         self.assertIn("App not opened", screens.table(screens.audit(os.devnull)))  # a repo with no app
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = Path(tmp) / "rows.json"
+            grown = screens._grown(rows, b'[{"a": 1}]')
+            self.assertTrue(len(grown) > screens.LARGE and isinstance(json.loads(grown), list))
+            grown = screens._grown(rows, b'{"a": 1}')
+            self.assertTrue(len(grown) > screens.LARGE and isinstance(json.loads(grown), dict))
+            self.assertTrue(len(screens._grown(Path(tmp) / "x.txt", b"abc")) > screens.LARGE)
+        with mock.patch.object(screens, "CHROMES", []), mock.patch.object(screens, "app_command", return_value=["app"]):
+            self.assertIn("install Chrome", screens.audit(os.devnull)["gap"])
         if WHY_NOT:
             return
         app = screens.start_app(".", SERVE)
@@ -118,6 +130,14 @@ class OpenTests(unittest.TestCase):
             left = screens.press_controls(app, limit=2)
             self.assertEqual((left["pressed"], left["unpressed"]), (2, 3))
             self.assertEqual(screens.press_controls(app, seconds=-1)["unpressed"], 5)
+            self.assertEqual(screens._forms(app, seconds=-1), [])
+            self.assertEqual(len(app.untried), 5)  # every control, none opened
+        finally:
+            screens.stop_app(app)
+        late = "<body><script>setTimeout(()=>document.body.append(Object.assign(document.createElement('button'),{textContent:'Late'})),1000)</script>"
+        app = screens.start_app(".", ["python3", "-c", "import http.server as h,sys;S=" + repr(late) + "\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200);s.send_header('Content-Type','text/html');s.end_headers();s.wfile.write(S.encode())\nh.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()", "{port}"])
+        try:
+            self.assertEqual(screens.press_controls(app)["pressed"], 1)
         finally:
             screens.stop_app(app)
 

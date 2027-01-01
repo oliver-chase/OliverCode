@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -497,6 +498,18 @@ class TestExitOne(unittest.TestCase):
             with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
                 self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo)))
                 self.assertEqual("origin/main:docs/backlog-config.json", shown.call_args.args[-1])
+        with tempfile.TemporaryDirectory() as tmp:  # a board file git ignores is read from the main checkout, never from the worktree
+            main, tree = Path(tmp) / "main", Path(tmp) / "tree"
+            for root, app in ((main, "main-app"), (tree, "tree-app")):
+                (root / "docs").mkdir(parents=True)
+                (root / "docs" / "backlog-config.json").write_text('{"screenApp": "%s"}' % app)
+            done = lambda out, code: agent_loop.subprocess.CompletedProcess([], code, out, "")
+            git = lambda cwd, *args, **kw: done("", 1) if args[0] == "show" else done("", 0) if args[0] == "check-ignore" else done(f"{main / '.git'}\n", 0)
+            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", side_effect=git):
+                self.assertEqual("main-app", agent_loop.default_branch_config(str(tree), "screenApp"))
+            git = lambda cwd, *args, **kw: done("", 1) if args[0] in ("show", "check-ignore") else done(f"{main / '.git'}\n", 0)  # tracked or not: no ignore, no read
+            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", side_effect=git):
+                self.assertIsNone(agent_loop.default_branch_config(str(tree), "screenApp"))
         for story, want in (("Screens: a.png, b/c.png", ["run", "a.png", "b/c.png"]), ("Screens: none, because no screen", []), ("no line", [])):  # "{screens}" takes the named drawings and a story naming none skips the check
             with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, '{"sandboxCheck": "run {screens}"}', "")):
                 self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo), story))
