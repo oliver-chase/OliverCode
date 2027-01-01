@@ -103,7 +103,7 @@ def old_changes(root: Path) -> list[str]:
     return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. " + land +
             f"To discard them, first save a snapshot with `cd {root} && olivercode wip save`, then run "
             f"`git -C {root} reset -q && git -C {root} checkout -- . && git -C {root} clean -fd`, where `reset -q` unstages, "
-            "and `clean -fd` deletes untracked files for good."]
+            "and `clean -fd` deletes untracked files for good. An agent's hook refuses these while work is unsaved, so run them yourself."]
 
 
 def failed_open(what: str, exc: Exception) -> None:
