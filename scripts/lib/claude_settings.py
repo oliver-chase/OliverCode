@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 from lib import local_config
-from lib.cli import MIN_PYTHON
+from lib.cli import MIN_PYTHON, NEWEST_PYTHON_MINOR
 
 OC_ROOT = local_config.OC_ROOT  # the checkout this file ships in
 
@@ -83,7 +83,7 @@ _OLD_RUN = """sh -c 'test -f "$0" || exit 0; exec python3 "$0"'"""  # the form b
 # The interpreter a hook runs under: the checked link install and session start keep (lib/cli.check_python), else, for the same call, the newest
 # python3.N at MIN_PYTHON or newer on PATH or in the usual install folders, else python3, which session_check's own version test then answers.
 _PICK = ('p="${OLIVERCODE_HOME:-$HOME/.olivercode}/bin/python3"; [ -x "$p" ] || { p=python3; IFS=:; '
-         f'for n in {" ".join(str(m) for m in range(20, MIN_PYTHON[1] - 1, -1))}; do for d in $PATH:/opt/homebrew/bin:/usr/local/bin; do '
+         f'for n in {" ".join(str(m) for m in range(NEWEST_PYTHON_MINOR, MIN_PYTHON[1] - 1, -1))}; do for d in $PATH:/opt/homebrew/bin:/usr/local/bin; do '
          '[ -x "$d/python3.$n" ] && { p="$d/python3.$n"; break 2; }; done; done; }')
 _RUN = f"""sh -c 'test -f "$0" || exit 0; {_PICK}; exec "$p" "$0"'"""
 SCRIPTS = tuple(dict.fromkeys(script for _, _, script in MANAGED))

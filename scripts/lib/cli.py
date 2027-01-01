@@ -16,6 +16,7 @@ from lib import failure_log, gh_budget, local_config
 # suite is run and passes on 3.12. Health, the launcher and the install fix text all read this one value.
 MIN_PYTHON = (3, 12)
 MIN_PYTHON_TEXT = ".".join(map(str, MIN_PYTHON))
+NEWEST_PYTHON_MINOR = 20  # the newest python3.N the hooks and `olivercode` look for; raise it when a newer Python ships
 # The oldest gh whose `api --paginate --slurp` the code calls (2.48).
 MIN_GH = (2, 48)
 MIN_GH_TEXT = ".".join(map(str, MIN_GH))
@@ -62,7 +63,7 @@ def python_version(exe: str) -> tuple[int, int] | None:
 
 def python_paths(dirs: list[str] | None = None) -> list[str]:
     """The python3.N (N from MIN_PYTHON up) and python3 files on PATH and in the usual install folders, newest name first, each real file once."""
-    names = [f"python3.{m}" for m in range(20, MIN_PYTHON[1] - 1, -1)] + ["python3"]
+    names = [f"python3.{m}" for m in range(NEWEST_PYTHON_MINOR, MIN_PYTHON[1] - 1, -1)] + ["python3"]
     dirs = os.environ.get("PATH", "").split(os.pathsep) + list(_SEARCH_DIRS) if dirs is None else dirs
     seen, out = set(), []
     for name in names:

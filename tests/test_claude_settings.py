@@ -256,6 +256,7 @@ class TestSettingsRemove(unittest.TestCase):
         link.unlink()
         link.symlink_to(root / "gone")  # the linked interpreter was removed: another is found for the same call
         self.assertEqual(f"python3.20 {script}", run())
+        self.assertIn(f"for n in {cli.NEWEST_PYTHON_MINOR} ", cmd)
 
     def test_install_runs_the_gh_watch_for_failed_shell_calls_too(self):
         hooks_dir = Path("/oc/scripts/hooks")

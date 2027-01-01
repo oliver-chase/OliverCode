@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextlib
 import getpass
 import io
-import json
 import os
 import platform
 import re
@@ -43,7 +42,7 @@ REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps
 STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced",
          "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
 # run only on this machine's own config
-MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
+MACHINE_STEPS = ("checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
                  "temp sweep", "backups", "update", "waiting")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
@@ -670,21 +669,6 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
-def check_temporary(fix: bool) -> list[Problem]:
-    """A `temporary` record saved by the removed gap command is named with its undo command, and --fix then drops the key."""
-    path, data = local_config.local_path(), local_config.load_local()
-    if "temporary" not in data:
-        return []
-    records = [r for r in data["temporary"] if isinstance(r, dict)] if isinstance(data["temporary"], list) else []
-    found = [Problem("temporary", f"{r.get('change')}: no longer tracked, so undo it yourself with `{r.get('undo')}` when {r.get('until')} is met", fixable=True) for r in records]
-    if fix:
-        del data["temporary"]
-        failure_log.write_private(path, json.dumps(data, indent=2) + "\n")
-        for problem in found:
-            problem.fixed = True
-    return found
-
-
 def check_engine_failures(fix: bool) -> list[Problem]:
     """A hook crash of the last 24 hours is one owner line. On a maintainer's install, CI that failed on the engine branch with no open story
     carrying its failing line gets one P0 through intake.file_base_story, with that line."""
@@ -762,7 +746,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
               *check_run_folders(fix), *check_hooks_path(cfg, fix),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_test_growth(cfg, fix), *check_worktree_hooks(cfg)]
-    machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
+    machine = [*check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix),
                *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix), *check_waiting()] if fleet is None else []

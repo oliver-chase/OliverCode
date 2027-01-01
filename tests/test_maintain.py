@@ -311,19 +311,6 @@ class TestWaiting(Base):
         self.day(7200)
         self.assertEqual([], self.lines())
 
-class TestTemporary(Base):
-    def test_a_saved_record_is_named_with_its_undo_and_a_fixing_run_drops_the_key(self):
-        path = self.home / "local.json"
-        path.write_text(json.dumps({"timeZone": "UTC", "temporary": [{"change": "pin", "undo": "unpin it", "until": "o/r#7"}]}))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}):
-            [problem] = maintain.check_temporary(False)
-            self.assertIn("`unpin it`", problem.text)
-            self.assertIn("temporary", json.loads(path.read_text()))
-            [problem] = maintain.check_temporary(True)
-            self.assertTrue(problem.fixed)
-            self.assertEqual({"timeZone": "UTC"}, json.loads(path.read_text()))
-            self.assertEqual([], maintain.check_temporary(True))
-
 
 class TestWorktrees(Base):
     def make(self):
