@@ -27,7 +27,7 @@ Kinds:
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code
 The debt, edge and untested-refusal rows print last, each kind under its own heading, and are never candidates. Every other row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
-In a repo with no .py file it prints `architecture: skipped, N .ext files not parsed` as a gap line before the rows, for each code language in change_check.CODE that the sweep does not read.
+In every repo it prints `architecture: skipped, N .ext files not parsed` as a gap line after the rows, for each code language in change_check.CODE whose definitions the sweep does not read (DEFS).
 Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 """
 
@@ -43,7 +43,7 @@ from _fleet import LISTED, is_test, quoted, read, tracked as git_tracked
 from change_check import CODE as LANGUAGES
 from cut_measure import alike, functions
 
-CODE = {".py", ".sh", ".js", ".mjs", ".cjs", ".ts"}  # the languages the sweep reads; any other LANGUAGES file is named as not parsed
+CODE = {".py", ".sh", ".js", ".mjs", ".cjs", ".ts"}  # the suffixes the sweep reads; DEFS holds those whose definitions it parses, and main names the rest of LANGUAGES as not parsed
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ".txt", ""}
 WORD = re.compile(r"\w+")
 DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
@@ -502,10 +502,9 @@ def main(argv):
         if row[0] not in LISTED:
             show(*row)
     names = git_tracked(repo)
-    if not any(Path(f).suffix == ".py" for f in names):  # a Python repo prints nothing more than it did
-        unread = collections.Counter(Path(f).suffix for f in names if Path(f).suffix in LANGUAGES and Path(f).suffix not in CODE)
-        for suffix, n in sorted(unread.items()):
-            print(gap_line(f"architecture: skipped, {n} {suffix} files not parsed", f"read the {suffix} files by hand"))
+    unread = collections.Counter(Path(f).suffix for f in names if Path(f).suffix in LANGUAGES and Path(f).suffix not in DEFS)
+    for suffix, n in sorted(unread.items()):
+        print(gap_line(f"architecture: skipped, {n} {suffix} files not parsed", f"read the {suffix} files by hand"))
     for listed in LISTED:
         mine = [r for r in rows if r[0] == listed]
         if mine:

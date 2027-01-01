@@ -7,7 +7,7 @@ Usage:
     findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test] [--kind strategic]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
-    findings.py LEDGER step --session S --step map|read|verify|cut|screens|file|report   # record a step, in order; verify only once every finding has a verdict; report --full records report itself
+    findings.py LEDGER step --session S --step map|read|verify|cut|screens|system|file|report   # record a step, in order; verify only once every finding has a verdict; report --full records report itself
     findings.py LEDGER step --session S --step cut --from FILE.json   # the cut pass (whole and cut routes): {check: [what it found]} for every check in CUT_CHECKS, [] for nothing found
     findings.py LEDGER step --session S --step screens   # the screens step (whole and screens routes): runs the app, prints its table of what is wrong, records it
     findings.py LEDGER plan --session S --from FILE.json   # record the roles' filing plan: a list of groups, each
@@ -216,9 +216,10 @@ def _screens_record(led):
 
 def _record_step(led, session, step, record=None):
     """Records STEP as the ledger's next step, and mirrors it into the session's driver when that driver is due it.
-    The cut pass records the target's line count first, the start the report compares against, and its checks' results (RECORD); the screens step records its own."""
+    The cut pass records the target's line count first, the start the report compares against, and its checks' results (RECORD); the screens step records its own.
+    The system step records itself only through audit.py run, after its reader."""
     done = led.setdefault("steps", [])
-    due_step = next((s for s in audit.route_steps(led.get("route", "whole")) if s not in done), None)
+    due_step = next((s for s in audit.route_steps(led.get("route", "whole"), done) if s not in done), None)
     if step != due_step:
         raise Refused(f"step {step!r} is out of order. Fix: run {due_step or 'nothing more, every step ran'} first")
     if step == "verify":
@@ -1223,6 +1224,8 @@ def _ledger_cmd(path, led, cmd, opts, flags):
     elif cmd == "step":
         if opts.get("step") == "plan":
             raise Refused("the plan step records itself with its data. Fix: run findings.py LEDGER plan --session S --from FILE.json")
+        if opts.get("step") == "system":
+            raise Refused("the system step records itself after its reader. Fix: run audit.py run TARGET --session S")
         record = _cut_record(opts.get("from", "")) if opts.get("step") == "cut" else _screens_record(led) if opts.get("step") == "screens" else None
         _record_step(led, opts.get("session", ""), opts.get("step", ""), record)
         print(f"{opts['step']} done")

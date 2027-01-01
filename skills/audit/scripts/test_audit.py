@@ -48,9 +48,12 @@ class AuditDriver(unittest.TestCase):
             audit.require(["map", "outcome", "read", "verify"], "file")
         with self.assertRaisesRegex(audit.Refused, "'screens'"):
             audit.require(["map", "outcome", "read", "verify", "cut"], "file")  # a full audit that skips the screens hides them
+        with self.assertRaisesRegex(audit.Refused, "'system'"):
+            audit.require(["map", "outcome", "read", "verify", "cut", "screens"], "file")  # a filing that skips the system reader misses a fault no file shows
         with self.assertRaisesRegex(audit.Refused, "plan step"):
-            audit.require(["map", "outcome", "read", "verify", "cut", "screens"], "file")  # a filing that skips the plan returns to patch stories
-        audit.require(["map", "outcome", "read", "verify", "cut", "screens", "plan"], "file")  # passes once the plan is recorded
+            audit.require(["map", "outcome", "read", "verify", "cut", "screens", "system"], "file")  # a filing that skips the plan returns to patch stories
+        audit.require(["map", "outcome", "read", "verify", "cut", "screens", "system", "plan"], "file")  # passes once the plan is recorded
+        audit.require(["map", "outcome", "read", "verify", "cut", "screens", "plan"], "file")  # a record from before the system step is still read
 
     def test_a_route_with_no_cut_pass_is_not_asked_for_one(self):
         audit.require(["map", "read", "verify"], "file", "docs")
@@ -65,7 +68,7 @@ class AuditDriver(unittest.TestCase):
 
     def test_steps_line_lists_each_step_of_the_route_and_whether_it_ran(self):
         self.assertEqual(audit.steps_line(["map"]),
-                         "steps: map ok, outcome pending, read pending, verify pending, cut pending, screens pending, plan pending, file pending, report pending")
+                         "steps: map ok, outcome pending, read pending, verify pending, cut pending, screens pending, system pending, plan pending, file pending, report pending")
         self.assertEqual(audit.steps_line(["map"], "docs"), "steps: map ok, read pending, verify pending, file pending, report pending")
 
     def test_close_stops_mark_and_leaves_the_audit_recorded_closed(self):
@@ -84,7 +87,7 @@ def finding(evidence="wc -l a.py"):
     return {"lens": "Accuracy", "priority": "P1", "where": "a.py:1", "defect": "a bug", "evidence": evidence, "fix": "correct it"}
 
 
-class ReadCommand(unittest.TestCase):
+class RunBase(unittest.TestCase):
     """audit.run with the model, the machine's load and the file ledger stood in for, so no git or claude runs."""
 
     def setUp(self):
@@ -106,6 +109,12 @@ class ReadCommand(unittest.TestCase):
     def run_audit(self, session="s1", stop=lambda: ""):
         return audit.run(self.target, session, stop=stop)
 
+
+class ReadCommand(RunBase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(audit, "_whole", lambda *a: None))  # the steps after verify are SystemStep's
+
     def test_a_read_that_stopped_after_its_first_batch_starts_one_reader_for_the_second(self):
         stops = iter(["", "the limit"])
         _, _, left = self.run_audit(stop=lambda: next(stops))
@@ -122,7 +131,7 @@ class ReadCommand(unittest.TestCase):
         before = dict(agent_loop.SPEND)
         path, led, left = self.run_audit()
         rows = [json.loads(line) for line in (failure_log.home() / "run-log.jsonl").read_text().splitlines()]
-        self.assertEqual([(0.5, True)], [(r["cost_usd"], r["audit"]) for r in rows])
+        self.assertEqual([(0.5, True)] * 2, [(r["cost_usd"], r["audit"]) for r in rows])  # the reader's and the checker's
         self.assertEqual((before, {}), (agent_loop.SPEND, left))
         self.assertNotIn(KEY[:10], Path(path).read_text())
         self.assertIn("quotes a secret", led["findings"][0]["evidence"])
@@ -198,3 +207,49 @@ class ReadCommand(unittest.TestCase):
         row = led["findings"][0]
         self.assertEqual(("unproven", None), (row["verdict"]["status"], row["priority"]))
         self.assertIn("tests/test_a.py::test_keep", row["verdict"]["blocker"])
+
+
+class SystemStep(RunBase):
+    """The whole-target route's steps after the read, with the scripts and the app stood in for."""
+
+    def setUp(self):
+        super().setUp()
+        (self.target / "docs" / "SYSTEM-MAP.md").write_text("MAP-TEXT")
+        self.enterContext(mock.patch.object(audit, "_cut_results", lambda target: {c: [] for c in findings.CUT_CHECKS}))
+        self.system_reply = {"code": 0, "cost_usd": 0.1, "structured": {"findings": [], "unread": []}}
+        self.enterContext(mock.patch("lib.model.run_cli", self.answer))
+
+    def answer(self, prompt, *a, **k):
+        self.prompts.append(prompt)
+        if prompt.startswith("You are checking"):
+            return {"code": 0, "structured": {"verdicts": [{"id": f"F{i}", "status": "confirmed", "priority": "P1", "evidence": "read it"} for i in range(1, 6)]}}
+        return self.system_reply if "judging" in prompt else self.reply
+
+    def system_prompts(self):
+        return [p for p in self.prompts if "judging" in p]
+
+    def test_one_reader_gets_the_findings_the_map_and_the_goal_and_a_checker_judges_what_it_finds(self):
+        (self.target / "docs" / "PRODUCT.md").write_text("GOAL-TEXT")
+        first = {**finding(), "defect": "seen by a slice"}
+        self.reply = {**self.reply, "structured": {"findings": [first], "unread": []}}
+        self.system_reply = {**self.system_reply, "structured": {"findings": [{**finding(), "defect": "seen across slices"}], "unread": []}}
+        _, led, _ = self.run_audit()
+        (prompt,) = self.system_prompts()
+        self.assertTrue(all(t in prompt for t in ("F1: seen by a slice", "MAP-TEXT", "GOAL-TEXT", "screenApp")))
+        self.assertEqual((["map", "outcome", "read", "verify", "cut", "screens", "system"], 3), (led["steps"], len(led["findings"])))
+        self.assertEqual((False, True), (led["screens"]["opened"], "screenApp" in led["screens"]["gap"]))  # no app: the reason is recorded and the audit went on
+        self.assertTrue(self.prompts[-1].startswith("You are checking") and all(f["verdict"] for f in led["findings"]))
+
+    def test_no_system_reader_starts_while_a_file_is_pending(self):
+        stops = iter(["", "the limit"])
+        _, led, left = self.run_audit(stop=lambda: next(stops))
+        self.assertEqual(([], ["b.py"], ["map", "outcome"]), (self.system_prompts(), list(left), led["steps"]))
+
+    def test_a_system_reader_that_ends_with_an_error_exits_1_and_records_nothing(self):
+        self.system_reply = {"code": 1, "structured": None}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = audit.main(["audit.py", "run", str(self.target), "--session", "s1"])
+        led = findings.load(str(findings.ledger_path(self.target)))
+        self.assertEqual((1, False, True), (code, "system" in led["steps"], "screens" in led["steps"]))
+        self.assertIn("REFUSED", out.getvalue())

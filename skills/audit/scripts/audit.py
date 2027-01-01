@@ -2,7 +2,9 @@
 """The audit's steps, in the order SKILL.md's procedure runs them, the chat's pointer to them, and the one command that reads the files.
 STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` checks before any filing or report.
     audit.py run TARGET --session S [--story N] [--route whole]   # read every pending file in waves, save each finding in the ledger, then mark the files read
-        # and have a fresh checker per file judge every finding that has no verdict (the verify step)
+        # and have a fresh checker per file judge every finding that has no verdict (the verify step); on the whole route, once no file is pending, it then
+        # records the map and outcome steps, runs the leftover search and cut measure (cut), the app (screens) and one reader over the findings, those results,
+        # docs/SYSTEM-MAP.md and docs/PRODUCT.md (system), whose findings a fresh checker judges
 A chat and a drain both call `run`. Exit 1 names the session that holds an open audit. Tests: python3 -m unittest test_audit
 """
 import os
@@ -20,18 +22,19 @@ import load_guard  # noqa: E402
 import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
-LEDGER_STEPS = ("map", "outcome", "read", "verify", "cut", "screens", "plan", "file", "report")
+LEDGER_STEPS = ("map", "outcome", "read", "verify", "cut", "screens", "system", "plan", "file", "report")
 ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut", "screens")
-WHOLE_ONLY = ("outcome", "cut", "screens", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route and the screens step on the screens route
+WHOLE_ONLY = ("outcome", "cut", "screens", "system", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route and the screens step on the screens route
 ONLY_ROUTES = {"cut": ("cut", "file", "report"),  # a size question: the cut pass, its filing and its report, nothing wider
                "screens": ("screens", "file", "report")}  # "audit the screens": the screens step, its filing and its report
 
 
-def route_steps(route):
-    """The steps ROUTE owes, in order: the outcome step, the cut pass, the screens step and the plan step only on the whole-target route, the cut and screens routes hold their own step alone."""
+def route_steps(route, done=()):
+    """The steps ROUTE owes, in order: the outcome, cut, screens, system and plan steps only on the whole-target route, the cut and screens routes hold their own step alone.
+    A record whose plan step is in DONE with no system step predates that step and is not asked for it."""
     if route in ONLY_ROUTES:
         return ONLY_ROUTES[route]
-    return tuple(s for s in LEDGER_STEPS if s not in WHOLE_ONLY or route == "whole")
+    return tuple(s for s in LEDGER_STEPS if (s not in WHOLE_ONLY or route == "whole") and not (s == "system" and "plan" in done and s not in done))
 
 
 class Refused(Exception):
@@ -99,10 +102,11 @@ def mark(session, step):
 
 def require(done, before, route="whole"):
     """Refused unless every step of ROUTE before BEFORE is in DONE, the steps the ledger recorded."""
-    order = route_steps(route)
+    order = route_steps(route, done)
     left = [s for s in order[:order.index(before)] if s not in done]
     if left:
         fix = ("run the cut pass (references/cut.md), then" if left[0] == "cut" else
+               "run the audit command (audit.py run TARGET --session S), which reads the whole system, then" if left[0] == "system" else
                "run the plan step (the read-roles agent, findings.py LEDGER plan), then"
                if left[0] == "plan" else "run the verify step (audit.py run TARGET --session S), then"
                if left[0] == "verify" else "do it, then")
@@ -111,7 +115,7 @@ def require(done, before, route="whole"):
 
 def steps_line(done, route="whole"):
     """One line naming every step of ROUTE and its result, for the full report's first line."""
-    return "steps: " + ", ".join(f"{s} {'ok' if s in done else 'pending'}" for s in route_steps(route))
+    return "steps: " + ", ".join(f"{s} {'ok' if s in done else 'pending'}" for s in route_steps(route, done))
 
 
 def close(session):
@@ -267,12 +271,79 @@ def verify(target, path, session, story=None, stop=lambda: ""):
 
 def _due_step(led):
     """The first step of the ledger's route not yet recorded, None once every step ran."""
-    return next((s for s in route_steps(led["route"]) if s not in led["steps"]), None)
+    return next((s for s in route_steps(led["route"], led["steps"]) if s not in led["steps"]), None)
+
+
+SYSTEM_ROWS = 400  # the most script rows the system reader is given, the rest are counted
+
+
+def _record(path, session, step, record=None):
+    """Record STEP in the ledger at PATH when it is the step due."""
+    import findings
+    with failure_log.locked(Path(path)):
+        led = findings.load(path)
+        if _due_step(led) == step:
+            findings._record_step(led, session, step, record)
+            findings.save(path, led)
+
+
+def _cut_results(target):
+    """The cut pass's record from the scripts: the leftover search's rows and the large test areas. The checks no script runs are left to the system reader."""
+    import findings
+    done = findings.run([sys.executable, str(Path(__file__).with_name("sweep.py")), str(target)])
+    if done.returncode:
+        raise Refused(f"sweep.py failed ({done.returncode}): {done.stderr.strip()[-200:]}. Fix: run it on {target} and repair the error")
+    return {**{c: ["judged by the system reader"] for c in findings.CUT_CHECKS}, "leftover scan": done.stdout.splitlines(), "test mass": findings._large_tests(target)}
+
+
+def read_system(target, path, session, story=None, stop=lambda: ""):
+    """One reader over the whole ledger: every finding, the cut and screens results, docs/SYSTEM-MAP.md and docs/PRODUCT.md when the repo has them.
+    Its findings are saved and the system step recorded; a reader that fails raises Refused and records nothing."""
+    import findings
+    from lib import agent_loop, model, standard
+    if stop():
+        return
+    led = findings.load(path)
+    root = Path(target)
+    rows = [r for v in led["cut_checks"].values() for r in v]
+    docs = "".join(f"\n\n## {name}\n{(root / name).read_text(encoding='utf-8')}" for name in ("docs/SYSTEM-MAP.md", "docs/PRODUCT.md") if (root / name).exists())
+    prompt = (f"You are judging {target} as a whole, and no single file shows what you look for: a fault between parts, a journey that breaks, a feature no other part reaches, "
+              "a map that no longer matches the code. Make no edits. Verify each finding against the code before you report it.\n\n"
+              f"{standard.text('audit')}\n\nFindings so far:\n" + "\n".join(f"{f['id']}: {f['defect']} | where {', '.join(f['where'])}" for f in led["findings"])
+              + "\n\nScript results:\n" + "\n".join(rows[:SYSTEM_ROWS]) + (f"\n... {len(rows) - SYSTEM_ROWS} more rows" if len(rows) > SYSTEM_ROWS else "")
+              + f"\n\nScreens:\n{findings._screens_text(led['screens'])}{docs}\n\nReply in the schema: each new finding, and `unread` [].")
+    try:
+        reply = model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_shape())
+    except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
+        reply = {"error": f"the system reader failed: {exc}"}
+    if "error" not in reply:
+        agent_loop.log_round(f"story-{story}" if story else f"audit-{session}", 1, "sonnet", reply, kind="audit", audit=True)
+    got = reply.get("structured")
+    if why := reply.get("error") or (f"the system reader exited {reply['code']}" if reply.get("code") else "") or (
+            "" if isinstance(got, dict) and isinstance(got.get("findings"), list) else "the system reader's reply was not the findings shape"):
+        raise Refused(why)
+    try:
+        _keep_findings(path, got["findings"])
+    except (findings.Refused, OSError, TypeError, KeyError) as exc:
+        raise Refused(f"the system reader's findings were not saved: {exc}") from exc
+    _record(path, session, "system")
+
+
+def _whole(target, path, session, story, stop):
+    """The whole-target route's steps after verify, each when it is the step due: cut, screens, the system reader, then a fresh checker over what it found."""
+    import findings
+    if _due_step(findings.load(path)) == "cut":
+        _record(path, session, "cut", _cut_results(target))
+    if _due_step(led := findings.load(path)) == "screens":
+        _record(path, session, "screens", findings._screens_record(led))
+    if _due_step(findings.load(path)) == "system":
+        read_system(target, path, session, story, stop)
+    verify(target, path, session, story, stop)
 
 
 def run(target, session, story=None, route="whole", stop=lambda: ""):
     """Read TARGET's pending files into its ledger and return (ledger path, ledger, {file: why} left pending). A finished ledger is set aside and a new one starts; an open one of another session is refused.
-    The read step is recorded once no file is pending and it is the step due; then the verify step runs its checkers (see verify)."""
+    The map and outcome steps are recorded first on the route that owes them, the read step once no file is pending; then the verify step runs its checkers (see verify) and the whole-target route goes on to _whole."""
     import findings
     if not session:
         raise Refused("no session id given. Fix: pass --session with the chat's own session id")
@@ -285,14 +356,18 @@ def run(target, session, story=None, route="whole", stop=lambda: ""):
                 raise Refused(f"{path} is held by session {led['coordinator']!r}, not {session!r}. Fix: run it from that session, or finish that audit first")
             if not led or "report" in led["steps"]:
                 findings.start(str(path), str(target), session, [f"b{i}" for i in range(1, len(batches) + 1)] or ["b1"], route)
+        for step in ("map", "outcome"):
+            _record(path, session, step)
         left = read_files(target, str(path), session, batches, story, stop)
         with failure_log.locked(path):
             led = findings.load(path)
             if not audit_ledger.pending(target) and _due_step(led) == "read":
                 findings._record_step(led, session, "read")
                 findings.save(path, led)
-        if not audit_ledger.pending(target) and _due_step(findings.load(path)) == "verify":
+        if not audit_ledger.pending(target):
             verify(target, path, session, story, stop)
+            if findings.load(path)["route"] == "whole":
+                _whole(target, path, session, story, stop)
     except findings.Refused as exc:
         raise Refused(str(exc)) from exc
     return path, findings.load(path), left

@@ -130,11 +130,13 @@ class SweepTest(unittest.TestCase):
                 flagged = {r[1] for r in sweep.sweep(scratch_repo(temp_dir(self), files=files)) if r[0] in kinds and only in r[1]}
                 self.assertEqual(expected, flagged)
 
-    def test_main_names_each_language_it_does_not_parse_and_stays_silent_for_python(self):
+    def test_main_names_each_language_it_does_not_parse_and_is_silent_only_when_every_file_is_python(self):
         java = scratch_repo(temp_dir(self), files={"src/A.java": "class A {}\n", "src/B.java": "class B {}\n", "lib/x.rb": "x\n",
                                                    "lib/m.mjs": "export const m = 1;\n", "lib/n.cjs": "module.exports = 1;\n"})
-        python = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "lib/x.tsx": "x\n"})
-        for root, expected in [(java, [gap_line(f"architecture: skipped, {n} {ext} files not parsed", f"read the {ext} files by hand") for n, ext in ((2, ".java"), (1, ".rb"))]), (python, [])]:
+        python = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "lib/b.py": "y = 2\n"})
+        mixed = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "bin/run.sh": "echo 1\n", "bin/two.sh": "echo 2\n", "lib/m.mjs": "export const m = 1;\n"})
+        for root, expected in [(java, [gap_line(f"architecture: skipped, {n} {ext} files not parsed", f"read the {ext} files by hand") for n, ext in ((2, ".java"), (1, ".rb"))]),
+                               (mixed, [gap_line("architecture: skipped, 2 .sh files not parsed", "read the .sh files by hand")]), (python, [])]:
             out = io.StringIO()
             with redirect_stdout(out):
                 sweep.main(["sweep.py", str(root)])

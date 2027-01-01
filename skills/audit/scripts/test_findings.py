@@ -326,7 +326,7 @@ class Verdicts(Base):
         findings.file_issue(self.led, "lead", "F1", 0, "a rewrite answers it")
         findings.file_issue(self.led, "lead", "F2", 900)
         findings._ready(self.led, "lead")
-        self.led["steps"] = ["map", "outcome", "read", "verify", "cut", "screens"]
+        self.led["steps"] = ["map", "outcome", "read", "verify", "cut", "screens", "system"]
         findings.plan_record(self.led, "lead", [plan_group(["F1"])])  # F2 holds no plan group
         with self.assertRaisesRegex(findings.Refused, "F2"):
             findings._ready(self.led, "lead")
@@ -835,6 +835,11 @@ class Pipeline(Base):
         code, out = step("screens")  # a target with no app passes the step and says so
         self.assertEqual((code, "App not opened" in out), (0, True))
         code, out = report()
+        self.assertEqual((code, "system" in out), (1, True))  # filing before the system step is refused
+        self.assertEqual(step("system")[0], 1)  # only audit.py run records it, after its reader
+        led = findings.load(self.path)
+        findings.save(self.path, {**led, "steps": [*led["steps"], "system"]})
+        code, out = report()
         self.assertEqual((code, "plan" in out), (1, True))  # filing before the plan step is refused
         self.assertEqual(step("plan")[0], 1)  # the bare step command carries no data, so it is refused too
         self.assertEqual(plan()[0], 0)
@@ -843,7 +848,7 @@ class Pipeline(Base):
         step("file")
         code, out = report(run=fake_run([], issues))
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, verify ok, cut ok, screens ok, plan ok, file ok, report ok"))
+        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, verify ok, cut ok, screens ok, system ok, plan ok, file ok, report ok"))
 
     def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_the_cut_pass_and_the_plan(self):
         self.judged("skills/a.md:1")
@@ -858,7 +863,7 @@ class Pipeline(Base):
         self.set_steps("map", "outcome", "read", "verify")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "cut" in out), (1, True))
-        self.set_steps("map", "outcome", "read", "verify", "cut", "screens")
+        self.set_steps("map", "outcome", "read", "verify", "cut", "screens", "system")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "plan" in out), (1, True))  # a filing that skips the plan returns to patch stories
         plan_file = write_plan(self.tmp.name, [plan_group([fid])])
@@ -873,7 +878,7 @@ class Pipeline(Base):
         self.set_steps(*before_cut)
         self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[0]["id"]])])  # cut pass unrecorded
         self.assertNotIn("plan", self.led)
-        self.set_steps("map", "outcome", "read", "verify", "cut", "screens")
+        self.set_steps("map", "outcome", "read", "verify", "cut", "screens", "system")
         for bad in ([{"ids": [fs[0]["id"]]}], [plan_group(["F9"])], [plan_group([fs[0]["id"]], priority="P9")]):
             self.assertRefused(findings.plan_record, self.led, "lead", bad)
         self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[0]["id"]])]), 1)
@@ -914,6 +919,8 @@ class Pipeline(Base):
         cut = write_cut(self.tmp.name, **{"dead code": ["old.py: no caller"]})
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "screens")[0], 0)
+        led = findings.load(self.path)
+        findings.save(self.path, {**led, "steps": [*led["steps"], "system"]})
         plan_file = write_plan(self.tmp.name, [plan_group(["F1"])])
         self.assertEqual(self.run_cli("plan", "--session", "lead", "--from", plan_file)[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "file")[0], 0)
