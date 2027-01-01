@@ -206,18 +206,20 @@ class OneLedger(Base):
             self.assertIn('"v": 99', path.read_text())
 
     def test_a_whole_target_past_the_file_limit_is_refused_one_chunk_and_starts_in_three(self):
-        with tempfile.TemporaryDirectory() as target:  # not a git repo, so tracked() counts every file under it
-            for i in range(findings.CHUNK_FILE_LIMIT + 1):
-                (Path(target) / f"f{i}.txt").write_text("x\n")
+        with tempfile.TemporaryDirectory() as target:  # not a git repo, so the pending files are stood in for
+            names = [f"f{i}.txt" for i in range(findings.CHUNK_FILE_LIMIT + 1)]
+            pending = self.enterContext(mock.patch.object(audit_ledger, "pending", return_value=names))
             one = Path(self.tmp.name) / "one" / "AUDIT-FINDINGS.json"
             with self.assertRaises(findings.Refused) as ctx:
                 findings.start(one, target, "lead", ["all"])
-            self.assertIn(f"{findings.CHUNK_FILE_LIMIT + 1} tracked files", str(ctx.exception))
+            self.assertIn(f"{findings.CHUNK_FILE_LIMIT + 1} files left to read", str(ctx.exception))
             self.assertIn("limit for one chunk", str(ctx.exception))
             self.assertFalse(one.exists())
             three = Path(self.tmp.name) / "three" / "AUDIT-FINDINGS.json"
             findings.start(three, target, "lead", ["a", "b", "c"])
             self.assertEqual(sorted(findings.load(three)["chunks"]), ["a", "b", "c"])
+            pending.return_value = names[:20]  # a large repo with 20 files changed since the last audit reads them in one chunk
+            findings.start(Path(self.tmp.name) / "few" / "AUDIT-FINDINGS.json", target, "lead", ["all"])
 
     def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
         findings.save(self.path, {**self.led, "steps": []})  # an open audit, since the report step is not done
@@ -333,11 +335,8 @@ class Verdicts(Base):
         findings.file_issue(self.led, "lead", "F2", 900)
         findings._ready(self.led, "lead")
         self.led["steps"] = ["map", "outcome", "read", "verify", "cut", "screens", "system"]
-        findings.plan_record(self.led, "lead", [plan_group(["F1"])])  # F2 holds no plan group
-        with self.assertRaisesRegex(findings.Refused, "F2"):
-            findings._ready(self.led, "lead")
-        findings.file_issue(self.led, "lead", "F2", 0, "a rewrite answers it")
-        findings._ready(self.led, "lead")  # dropped with a reason, so the check passes
+        findings.plan_record(self.led, "lead", [plan_group(["F1"])])  # F2 holds no plan group, and an open story holds it
+        findings._ready(self.led, "lead")
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
@@ -1137,3 +1136,4 @@ class Pipeline(Base):
                 self.assertEqual(got, code, out)
                 self.assertIn(text, out)
                 self.assertEqual("report: complete." in out, code == 0)
+        self.assertIn("Architecture: not written. Missing:", findings.report_full(self.led, "lead", str(self.target), unattended=True)[0])  # nobody is there to write it

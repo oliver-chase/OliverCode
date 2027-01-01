@@ -149,9 +149,9 @@ def start(path, target, coordinator, chunks, route="whole"):
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
     if route not in audit.ROUTES:
         raise Refused(f"route {route!r} is not one of {', '.join(audit.ROUTES)}. Fix: pass --route with one of them")
-    files = len(tracked(target))
+    files = len(audit_ledger.pending(target))
     if route == "whole" and len(chunks) == 1 and files > CHUNK_FILE_LIMIT:
-        raise Refused(f"{target} has {files} tracked files, over the {CHUNK_FILE_LIMIT} limit for one chunk. "
+        raise Refused(f"{target} has {files} files left to read, over the {CHUNK_FILE_LIMIT} limit for one chunk. "
                       "Fix: split the whole-target audit, pass --chunks a,b,c")
     led = {"target": target, "coordinator": coordinator, "route": route, "steps": [], "next": 1,
            "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}, "audit": uuid.uuid4().hex[:12]}
@@ -580,7 +580,7 @@ def _finding_row(f):
 
 def _ready(led, session):
     """The checks report and report --full share: the coordinator, the merge, a verdict on each finding, an issue on
-    each confirmed finding, or the reason it is dropped, and, once a plan is recorded, a plan group on each."""
+    each confirmed finding, or the reason it is dropped, and, once a plan is recorded, a plan group on each finding with no story."""
     _merge(led, session)
     _judged(led, "a fresh reader confirms, rejects or marks each one unproven")
     unfiled = [f["id"] for f in led["findings"] if _confirmed(f) and not f["issue"] and not f.get("reason")]
@@ -588,7 +588,7 @@ def _ready(led, session):
         raise Refused(f"findings with no issue or reason: {', '.join(unfiled)}. Fix: file each one, or run file --reason TEXT")
     if led.get("plan"):
         grouped = {fid for g in led["plan"]["groups"] for fid in g["ids"]}
-        ungrouped = [f["id"] for f in led["findings"] if _confirmed(f) and not f.get("reason") and f["id"] not in grouped]
+        ungrouped = [f["id"] for f in led["findings"] if _confirmed(f) and not f["issue"] and not f.get("reason") and f["id"] not in grouped]
         if ungrouped:
             raise Refused(f"findings with no plan group: {', '.join(ungrouped)}. "
                           f"Fix: run file --reason TEXT to drop each one, or add it to a plan group")
@@ -654,19 +654,22 @@ def _large_tests(target):
             if int(r[2]) >= AREA_LINES and int(r[4]) * AREA_REPEAT >= int(r[2])]
 
 
-def _architecture(target):
+def _architecture(target, unattended=False):
     """The report's architecture section: the "## Architecture" section of the target's docs/SYSTEM-MAP.md, holding
     the architect role's five parts (Today, Existing candidates, Options, Recommendation, Measure), or why there is
-    none. Refused for a code target missing one, so the report never ships an opinion with no measure."""
+    none. Refused for a code target missing one, so the report never ships an opinion with no measure; an unattended
+    audit has nobody to write it, so it gets "Architecture: not written" and the parts missing."""
     root = Path(target)
     if not any(Path(f).suffix in (".py", ".sh", ".js", ".ts") for f in tracked(root)):
         return "Skipped: the target holds only documents, no code to measure."
     found = re.search(r"^## Architecture\n(.*?)(?=^## |\Z)", (root / "docs/SYSTEM-MAP.md").read_text() if (root / "docs/SYSTEM-MAP.md").exists() else "", re.M | re.S)
     text = found.group(1).strip() if found else ""
+    missing = [p for p in ARCHITECTURE_PARTS if p.lower() not in text.lower()]
+    if unattended and missing:
+        return f"Architecture: not written. Missing: {', '.join(missing)}."
     if not text:
         raise Refused("Architecture section not written. Fix: add an Architecture section to docs/SYSTEM-MAP.md "
                       f"with the architect role's parts: {', '.join(ARCHITECTURE_PARTS)} (see \"The target design\" in references/system.md)")
-    missing = [p for p in ARCHITECTURE_PARTS if p.lower() not in text.lower()]
     if missing:
         raise Refused(f"Architecture section lacks {', '.join(missing)}. Fix: add each part the architect role "
                       "returns to docs/SYSTEM-MAP.md's Architecture section")
@@ -679,7 +682,7 @@ def _unread_files(target):
     return paths, sum(audit_ledger.line_count(target, p) for p in paths)
 
 
-def report_full(led, session, target):
+def report_full(led, session, target, unattended=False):
     """The report of every route, written from the ledger and each issue's live state: the summary, the stories, the
     findings dropped or unproven, what is removed or cut, the files nobody read and the large test areas. Returns the
     text and the unread files, whose presence keeps the audit open."""
@@ -711,7 +714,7 @@ def report_full(led, session, target):
         ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
                    "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
                    if unread else "None, every file was read."),
-        ("Architecture", _architecture(target) if led.get("route", "whole") == "whole"
+        ("Architecture", _architecture(target, unattended) if led.get("route", "whole") == "whole"
          else "Skipped: only the whole-target route judges the architecture."),
         ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
     return "\n\n".join(f"## {title}\n\n{text}" for title, text in sections), unread

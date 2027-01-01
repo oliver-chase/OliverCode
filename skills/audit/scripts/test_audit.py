@@ -293,3 +293,45 @@ class SystemStep(RunBase):
         led = findings.load(str(findings.ledger_path(self.target)))
         self.assertEqual((1, False, True), (code, "system" in led["steps"], "screens" in led["steps"]))
         self.assertIn("REFUSED", out.getvalue())
+
+
+    def test_an_unattended_audit_reaches_its_report_in_each_of_the_cases_that_stopped_it(self):
+        """run, file_findings and report_full together, with only the model and GitHub stood in for: each step passed alone, and the faults sat between them."""
+        (self.target / "app.py").write_text("x = 1\n")
+        self.enterContext(mock.patch.object(findings, "tracked", lambda target: ["app.py"]))
+        self.enterContext(mock.patch.object(findings, "_large_tests", lambda target: []))
+        self.enterContext(mock.patch.object(findings, "audit_epic", lambda *a: "1"))
+        self.enterContext(mock.patch.object(findings, "stories", lambda *a: None))
+        self.enterContext(mock.patch.object(findings, "_issues", lambda repo, fields: [{"number": 900, "state": "OPEN", "stateReason": None}]))
+        self.enterContext(mock.patch("lib.open_issues.fetch", lambda repo: [{"number": 900, "title": "held", "body": ""}]))
+        self.reply = {**self.reply, "structured": {"findings": [finding()], "unread": []}}
+        checks = []
+
+        def answer(prompt, *a, **k):
+            if prompt.startswith("You are planning"):
+                return {"code": 0, "structured": {"groups": [], "covered": [{"id": "F1", "story": 900}]}}
+            if prompt.startswith("You are checking") and not checks:
+                checks.append(1)  # the first check of the run fails
+                return {"code": 1, "structured": None} if self.fail_once else self.answer(prompt)
+            return self.answer(prompt)
+        self.enterContext(mock.patch("lib.model.run_cli", answer))
+        hit = {"code": 1, "text": "You've hit your session limit", "stderr": ""}
+        for name, fail_once, readers, reply, steps in (
+                ("a checker fails once", True, 1, None, ["map", "outcome", "read", "verify", "cut", "screens", "system"]),
+                ("a busy computer", False, 0, None, ["map", "outcome", "read", "verify", "cut", "screens", "system"]),
+                ("a usage limit", False, 1, hit, ["map", "outcome"])):
+            with self.subTest(name):
+                findings.ledger_path(self.target).unlink(missing_ok=True)
+                checks.clear(), self.marked.clear(), self.prompts.clear()
+                self.fail_once = fail_once
+                self.enterContext(mock.patch.object(audit.load_guard, "advice", lambda load, cores, n=readers: (n, bool(n))))
+                self.reply = reply or {**self.reply, "structured": {"findings": [finding()], "unread": []}}
+                path, led, left = self.run_audit()
+                self.assertEqual(steps, led["steps"])
+                if reply:
+                    self.assertEqual((1, "Claude usage limit reached"), (len(self.prompts), audit.limit["reason"]))
+                    self.assertIn("usage limit", left["a.py"] + left["b.py"])
+                    continue
+                audit.file_findings(str(self.target), str(path), "s1")
+                text, unread = findings.report_full(findings.load(path), "s1", str(self.target), unattended=True)
+                self.assertEqual(([], True, True), (unread, "| #900 |" in text, "Architecture: not written" in text))

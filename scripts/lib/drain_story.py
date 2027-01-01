@@ -313,6 +313,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             path = findings.ledger_path(str(worktree))
             led = findings.load(path) if path.exists() else {}
             unread = {}
+            audit.limit.clear()
             if not (led and "report" in led["steps"] and led["coordinator"] == session and issue.get("state_reason") != "reopened"):  # a finished report whose record did not land is not read again
                 path, led, unread = audit.run(str(worktree), session, story=n, stop=lambda: at_cap(state) or ("the end time was reached" if past_end(io, state) else ""),
                                               everything="--pending --all" in (issue.get("body") or ""))
@@ -320,15 +321,20 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 led = findings.load(path)
             gaps = audit_gaps(led, unread)
             left = [s for s in audit.route_steps(led["route"]) if s not in led["steps"] and s != "report"]
+            if audit.limit:
+                return usage_stop(io, n, state, {**audit.limit, "reason": f"{agent_loop.USAGE_LIMIT_REASON}, so the audit stopped. Missing: {', '.join(left) or 'none'}\n\n{gaps}".strip()}), 0
             if left:
-                return io.keep_open(n, "end-or-cap", "none", f"Drain stopped: the audit did not run every step. Missing: {', '.join(left)}. Run the story again.\n\n{gaps}".strip()), 0
-            report, unfinished = findings.report_full(led, session, str(worktree))
+                why = "the spending cap was reached" if at_cap(state) else "the end time was reached" if past_end(io, state) else "no reader could finish"
+                return io.keep_open(n, "end-or-cap", "none", f"Drain stopped: the audit did not run every step, because {why}. Missing: {', '.join(left)}. Run the story again.\n\n{gaps}".strip()), 0
+            report, unfinished = findings.report_full(led, session, str(worktree), unattended=True)
             if not unfinished:
                 if "report" not in led["steps"]:
                     findings._record_step(led, session, "report")
                     findings.save(path, led)
                 audit.close(session)
         except (audit.Refused, findings.Refused) as exc:
+            if audit.limit:
+                return usage_stop(io, n, state, {**audit.limit, "reason": f"{agent_loop.USAGE_LIMIT_REASON}, so the audit stopped: {exc}"}), 0
             return io.keep_open(n, "environment", "none", f"Drain blocked: the audit could not finish: {exc}"), 0
         io.comment(n, f"{audit.steps_line(led['steps'], led['route'])}\n\n{report}" + (f"\n\n{gaps}" if gaps else ""))
         note = "The runner ran every audit step and posted the report on the story. Commit docs/AUDITED.txt by path and nothing else, and reply with a line starting `Run output:`."

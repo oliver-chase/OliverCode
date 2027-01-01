@@ -186,10 +186,20 @@ def _kept(target, path, files, reply):
     return {**{f: "the reader left it unread" for f in got["unread"]}, **no}
 
 
+limit = {}  # the usage limit a reply named in this run: {"reason", "reset"?}, else empty; run clears it, and the drain reads it
+
+
+def _note(reply):
+    """REPLY, its usage limit recorded in `limit` when it names one."""
+    from lib import agent_loop
+    if hit := agent_loop.usage_limit(reply):
+        limit.update(hit, reason=agent_loop.USAGE_LIMIT_REASON)
+    return reply
+
+
 def read_files(target, path, session, batches, story=None, stop=lambda: ""):
-    """Read BATCHES of TARGET's files in waves, as many readers at once as load_guard allows, and return {file: why} for the files left pending.
-    `stop()` is the run's limit: a reason, and no wave starts. Each reply's cost is logged and printed, and the coordinating thread alone saves.
-    shortcut: an overloaded machine stops the waves instead of waiting, run the command again later."""
+    """Read BATCHES of TARGET's files in waves, as many readers at once as load_guard allows and at least one, and return {file: why} for the files left pending.
+    `stop()` is the run's limit: a reason, and no wave starts. Each reply's cost is logged and printed, and the coordinating thread alone saves."""
     from lib import agent_loop, model, standard
     lenses = Path(__file__).resolve().parents[1] / "references" / "lenses.md"
     owner = f"story-{story}" if story else f"audit-{session}"
@@ -200,13 +210,13 @@ def read_files(target, path, session, batches, story=None, stop=lambda: ""):
                   f"Apply the lenses in {lenses} and verify each finding against the code before you report it.\n\n{standard.text('audit')}\n\n"
                   "Reply in the schema: each finding, and in `unread` the files you did not finish, [] when you finished all.")
         try:
-            return model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_shape())
+            return _note(model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_shape()))
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             return {"error": f"the reader failed: {exc}"}
 
     while batches:
-        readers = min(load_guard.advice(os.getloadavg()[0], os.cpu_count() or 1)[0], load_guard.audit_reader_limit())
-        if why := stop() or ("" if readers else "the machine is overloaded, run the command again later"):
+        readers = max(1, min(load_guard.advice(os.getloadavg()[0], os.cpu_count() or 1)[0], load_guard.audit_reader_limit()))
+        if why := stop():
             left.update({f: why for files in batches for f in files})
             break
         now, batches, wave = batches[:readers], batches[readers:], wave + 1
@@ -241,7 +251,7 @@ def _check_file(target, fs):
     from lib import agent_loop, model
     prompt = CHECK_PROMPT + "\n".join(f"{f['id']}: {f['defect']} | where {', '.join(f['where'])} | evidence {f['evidence']} | fix {f['fix']}" for f in fs)
     try:
-        return model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=30, timeout=900, model="sonnet", schema=_verdict_shape())
+        return _note(model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=30, timeout=900, model="sonnet", schema=_verdict_shape()))
     except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
         return {"error": f"the checker failed: {exc}"}
 
@@ -328,9 +338,11 @@ def read_system(target, path, session, story=None, stop=lambda: ""):
               + "\n\nScript results:\n" + "\n".join(rows[:SYSTEM_ROWS]) + (f"\n... {len(rows) - SYSTEM_ROWS} more rows" if len(rows) > SYSTEM_ROWS else "")
               + f"\n\nScreens:\n{findings._screens_text(led['screens'])}{docs}\n\nReply in the schema: each new finding, and `unread` [].")
     try:
-        reply = model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_shape())
+        reply = _note(model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_shape()))
     except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
         reply = {"error": f"the system reader failed: {exc}"}
+    if limit:
+        return  # the system step stays due, and the story waits for the limit
     if "error" not in reply:
         agent_loop.log_round(f"story-{story}" if story else f"audit-{session}", 1, "sonnet", reply, kind="audit", audit=True)
     got = reply.get("structured")
@@ -365,7 +377,7 @@ def _group_reader(target, led, open_stories):
               + "\n".join(f"{f['id']} [gate {findings._kind(f) or 'none given'}]: {f['defect']} | where {', '.join(f['where'])} | fix {f['fix']}" for f in left)
               + "\n\nOpen stories:\n" + "\n".join(f"#{i['number']} {i['title']}: {' '.join((i.get('body') or '').split())[:300]}" for i in open_stories))
     try:
-        reply = model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=30, timeout=900, model="sonnet", schema=_plan_shape())
+        reply = _note(model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=30, timeout=900, model="sonnet", schema=_plan_shape()))
     except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
         raise Refused(f"the grouping reader failed: {exc}") from exc
     got = reply.get("structured")
@@ -412,8 +424,9 @@ def file_findings(target, path, session, story=None):
 
 
 def _whole(target, path, session, story, stop):
-    """The whole-target route's steps after verify, each when it is the step due: cut, screens, the system reader, then a fresh checker over what it found."""
+    """The whole-target route's steps after verify, each when it is the step due: the checkers first, so one that failed earlier is tried again before any step is looked up, then cut, screens, the system reader, and a fresh checker over what it found."""
     import findings
+    verify(target, path, session, story, stop)
     if _due_step(findings.load(path)) == "cut":
         _record(path, session, "cut", _cut_results(target))
     if _due_step(led := findings.load(path)) == "screens":
@@ -430,6 +443,8 @@ def run(target, session, story=None, route="whole", stop=lambda: "", everything=
     import findings
     if not session:
         raise Refused("no session id given. Fix: pass --session with the chat's own session id")
+    limit.clear()
+    stop = lambda own=stop: own() or limit.get("reason", "")  # a reply that names a usage limit stops every later reader and checker
     try:
         path = findings.ledger_path(target)
         with failure_log.locked(path):
