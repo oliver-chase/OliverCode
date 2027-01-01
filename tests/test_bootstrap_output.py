@@ -172,8 +172,13 @@ class BootstrapOutput(unittest.TestCase):
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertIn("=== validate: mvn -q test ===", done.stdout)
 
-        self.assertIsNone(shutil.which("mvn", path="/usr/bin:/bin"), "mvn sits in /usr/bin or /bin, so the missing-tool case cannot run here")
-        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+        # A folder of every system tool but mvn, since some machines keep mvn in /usr/bin.
+        tool_free = self.tmp / "tool-free-bin"
+        tool_free.mkdir()
+        for exe in (e for d in ("/usr/bin", "/bin") for e in Path(d).iterdir() if e.name != "mvn"):
+            if not (tool_free / exe.name).is_symlink():
+                (tool_free / exe.name).symlink_to(exe)
+        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": str(tool_free)}, capture_output=True, text=True)
         self.assertNotEqual(0, missing.returncode)
         self.assertIn("mvn is not installed", missing.stdout)
 
