@@ -72,7 +72,7 @@ if os.path.exists(notes):
         if mode != "loses": open(notes + ".bak", "wb").write(held)
         open(notes, "w").write("[]")
 else: open(notes, "w").write("[]")
-BODY = b"<body><button onclick=\\"fetch('/quit')\\">Quit</button><button>Other</button>" if mode == "quits" else b"<body><button>Go</button>"
+BODY = b"<body><button onclick=\\"fetch('/quit')\\">Quit</button><button>Other</button>" if mode == "quits" else b"<body><button onclick=\\"this.title='pressed'\\">Go</button>"
 class H(http.server.BaseHTTPRequestHandler):
     pages = 0
     def log_message(self, *a): pass
