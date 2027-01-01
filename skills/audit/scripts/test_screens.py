@@ -31,7 +31,7 @@ PAGES = {  # each form is told apart by its id; every form but `leaving-loses` k
             ("escape-loses", "<script>addEventListener('keydown',e=>{if(e.key=='Escape')d(document.forms['escape-loses'][0],'')})</script>"),
             ("outside-loses", "<script>addEventListener('click',e=>{if(!document.forms['outside-loses'].contains(e.target))d(document.forms['outside-loses'][0],'')})</script>"),
             ("leaving-loses", ""),
-            ("drafts", ""))),
+            ("drafts", ""))) + "<input type=search name=leaving-loses>",  # a search field is emptied by a reload and is not a form that loses text
     "warns": HEAD + FORM.format("warns", "<button type=button onclick=\"confirm('Discard?')\">Cancel</button><script>addEventListener('keydown',e=>{if(e.key=='Escape')confirm('Discard?')});"
                       "addEventListener('click',e=>{if(!document.forms.warns.contains(e.target))confirm('Discard?')});addEventListener('beforeunload',e=>e.preventDefault())</script>"),  # on its own page, since it asks whatever is left
     "save": "<body><form id=notes><input name=note><button type=button onclick=\"fetch('/save',{method:'POST',body:this.form.note.value}).then(()=>list.textContent='Saved')\">Save</button></form><ul id=list></ul>"
@@ -284,6 +284,18 @@ class OpenTests(unittest.TestCase):
             screens.stop_app(app)
         self.assertEqual({e["control"]: e["effect"] for e in done["effects"]}, {"Ask": "dialog", "Open": "dialog"})
         self.assertEqual(screens._wrong_lines(done["effects"], ["Ask button asks to confirm", "Open button asks to confirm"]), ([], []))
+
+    def test_a_file_picker_and_a_link_to_the_place_shown_are_not_dead(self):
+        if WHY_NOT:
+            return
+        page = ("<body><script>history.replaceState(null, '', '#main')</script><a href='#main'>Skip</a> <a href='#gone'>Missing</a> <button>Dead</button> <main id=main></main>"
+                "<button onclick=\"const f = document.createElement('input'); f.type = 'file'; f.click()\">Import</button>")  # the address already holds the skip link's target
+        app = screens.start_app(".", _page_server(page))
+        try:
+            found = screens.press_controls(app)
+        finally:
+            screens.stop_app(app)
+        self.assertEqual(sorted(d["control"] for d in found["dead"]), ["Dead", "Missing"])
 
     def test_a_control_gone_before_its_press_is_named_not_pressed(self):
         def page(app, expression):  # Export is read, then gone when it is pressed; Cancel is the one left after it

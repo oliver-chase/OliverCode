@@ -85,11 +85,13 @@ PRESS_JS = "(async (index, press) => {\n" + SHOWN_JS + r"""
   document.execCommand = c => { if (c === 'copy' || c === 'cut') mark('copy'); return true; };
   if (navigator.clipboard) navigator.clipboard.writeText = async () => mark('copy');
   for (const f of ['pushState', 'replaceState']) { const o = history[f]; history[f] = function () { mark('navigation'); return o.apply(this, arguments); }; }
-  const click = HTMLAnchorElement.prototype.click;
+  const click = HTMLAnchorElement.prototype.click, inputClick = HTMLInputElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) mark('download'); return click.call(this); };
+  HTMLInputElement.prototype.click = function () { if (this.type === 'file') mark('dialog'); return inputClick.call(this); };  // a file picker opens a dialog for the person
   addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[download]'); if (a) mark('download'); }, true);
   const seen = new MutationObserver(() => mark('change'));
   seen.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  if (el.hash && el.href.split('#')[0] === location.href.split('#')[0] && document.getElementById(el.hash.slice(1))) mark('navigation');  // a link to a place already shown changes nothing, so no hashchange comes
   el.click();
   await new Promise(r => setTimeout(r, 300));
   if (vals() !== before) mark('change');
@@ -119,7 +121,7 @@ PROBE_JS = "((op, g) => {\n" + SHOWN_JS + r"""
     window.dispatchEvent(e);
     return !!(e.defaultPrevented || set || (typeof onbeforeunload === 'function' && onbeforeunload(e)));
   }
-  const kinds = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel], [contenteditable=true], [contenteditable=""]';
+  const kinds = 'textarea, input:not([type]), input[type=text], input[type=email], input[type=url], input[type=tel], [contenteditable=true], [contenteditable=""]';
   const forms = [];
   for (const f of [...document.querySelectorAll(kinds)].filter(shown)) { const r = f.closest('form, dialog, [role=dialog]') || document.body; if (!forms.some(x => x.root === r)) forms.push({root: r, field: f}); }
   const button = (root, re) => [...root.querySelectorAll('button, [role=button], input[type=button], input[type=submit]')].filter(shown).find(b => re.test((b.getAttribute('aria-label') || b.textContent || b.value || '').trim()));
