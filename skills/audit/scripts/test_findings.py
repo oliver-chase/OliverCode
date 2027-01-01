@@ -280,15 +280,18 @@ class CrossPass(Base):
         self.assertEqual(findings.file_issue(self.led, "lead", "F2", 901), "F1")
         self.assertRefused(findings.add, self.led, "skills", item(defect="late"))
 
-    def test_a_test_cut_merged_into_another_finding_keeps_its_kept_test_check_and_an_old_row_confirms(self):
+    def test_a_test_cut_with_the_defect_of_another_lens_is_not_merged_into_it_and_keeps_its_failing_run(self):
         findings.add(self.led, "skills", item(defect="same"))
         findings.add(self.led, "scripts", item(lens="test necessity", where="z.py:9", defect="same", red="t.py::test_a"))
         self.cross_all()
+        self.assertEqual(2, len(self.led["findings"]))
         findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
-        self.assertEqual("unproven", self.led["findings"][0]["verdict"]["status"])  # no failing run of the kept test yet
-        findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1", evidence="t.py::test_a failed")
-        del self.led["findings"][0]["red"]
-        findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
+        findings.verdict(self.led, "lead", "F2", "fresh-reader", "confirmed", "P1")
+        self.assertEqual(["confirmed", "unproven"], [f["verdict"]["status"] for f in self.led["findings"]])  # no failing run of the kept test yet
+        findings.verdict(self.led, "lead", "F2", "fresh-reader", "confirmed", "P1", evidence="t.py::test_a failed")
+        del self.led["findings"][1]["red"]  # a ledger from before the red field has none
+        findings.verdict(self.led, "lead", "F2", "fresh-reader", "confirmed", "P1")
+        self.assertEqual("confirmed", self.led["findings"][1]["verdict"]["status"])
 
     def test_a_rule_broken_in_two_chunks_becomes_one_finding(self):
         findings.add(self.led, "skills", item(rule="no contrast framing", defect="contrast in s.md"))
@@ -386,6 +389,16 @@ class Verdicts(Base):
         self.assertEqual("unproven", findings._find(self.led, "F2")["verdict"]["status"])
         findings.verdict(*confirmed, evidence=f"removed the guarded lines; {kept} failed")
         self.assertEqual("confirmed", findings._find(self.led, "F2")["verdict"]["status"])
+
+    def test_a_note_in_the_red_field_of_a_finding_that_is_no_test_cut_does_not_hold_its_verdict(self):
+        findings.add(self.led, "skills", item(defect="wrong count", red="a note, not a test"))
+        findings.add(self.led, "skills", item(defect="other count", where="b.py:1"))
+        self.led["findings"][1]["red"] = "t.py::test_a"  # a record written before this kept red on every lens
+        self.cross_all()
+        findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
+        findings.verdict(self.led, "lead", "F2", "fresh-reader", "confirmed", "P2")
+        self.assertEqual([("confirmed", "P1"), ("confirmed", "P2")],
+                         [(f["verdict"]["status"], f["priority"]) for f in self.led["findings"]])
 
 
 def fnd(fid, where, prio="P2"):
@@ -801,6 +814,38 @@ class Pipeline(Base):
         new = next(b for b in posted if "Files area: scripts/new.py" in b)
         self.assertIn("Creates: scripts/new.py", new)
         self.assertIn("Blocked by: none.", new)
+
+    def test_a_finding_whose_words_name_another_repo_is_filed_with_another_repo_in_its_place(self):
+        findings.add(self.led, "skills", item(where="skills/f.md:1", defect="olivercode counts wrong", evidence="copied from olivercode's table"))
+        self.cross_all()
+        confirm(self.led, "F1")
+        findings.save(self.path, self.led)
+        code, out, calls, posted = self.stories_run()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(1, len(posted))
+        self.assertIn("another repo", posted[0])
+        self.assertNotIn("olivercode", posted[0].lower())
+        self.assertTrue(any("title=another repo counts wrong" in a for c in calls for a in c))
+
+    def test_a_story_the_format_check_names_only_on_a_later_run_is_written_again_and_names_it_as_related(self):
+        (self.target / "skills").mkdir()
+        (self.target / "skills" / "a.md").write_text("# a\n")
+        findings.add(self.led, "skills", item(where="skills/a.md:1", defect="wrong count"))
+        self.judged()
+        open_stories = {77: {"title": "Edit a.md", "body": "Files area: skills/a.md\n"}}
+        runs, posted = [], []
+
+        def answer(args, line):
+            if "check_story_format.py" in line:
+                runs.append(line)
+                if len(runs) == 2:  # the story filed a moment ago shows on GitHub's list only now
+                    open_stories[88] = {"title": "Edit a.md again", "body": "Files area: skills/a.md\n"}
+                problems = check_story_format.overlap_problems(Path(args[2]).read_text(encoding="utf-8"), open_stories)
+                return int(bool(problems)), "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems), ""
+            posted.extend(bodies(args))
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((3, True), (len(runs), "Related: #77, #88" in posted[0]))
 
     def test_a_finding_in_removed_code_is_held_and_a_p0_there_is_patched(self):
         findings.add(self.led, "skills", item(where="skills/old.md:1", defect="stale guidance"))

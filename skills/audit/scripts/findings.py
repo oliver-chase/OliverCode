@@ -68,6 +68,7 @@ SCALE = ("P0", "P1", "P2")
 SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
 CHUNK_FILE_LIMIT = 300  # a whole-target audit over more tracked files than this starts in chunks, so one chat does not hold them all
 VERDICTS = ("confirmed", "unproven", "rejected")
+TEST_CUT = "test necessity"  # the one lens whose finding names a kept test in `red`, and whose confirmation needs that test failing
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
 LENSES = {
     "autonomy and user flow": r"autonomy|user flow",
@@ -326,8 +327,9 @@ def add(led, chunk, item):
     lens = item["lens"].strip()
     if lens.lower() not in LENSES:
         raise Refused(f"unknown lens {lens!r}. Fix: use one of {', '.join(LENSES)}")
-    red = (item.get("red") or "").strip()
-    if lens.lower() == "test necessity" and not KEPT_TEST.fullmatch(red):
+    test = lens.lower() == TEST_CUT
+    red = (item.get("red") or "").strip() if test else ""  # only a test cut names a kept test
+    if test and not KEPT_TEST.fullmatch(red):
         raise Refused("a test cut names its kept test. Fix: pass --red FILE::test, the test that must fail with the guarded code removed")
     kind = (item.get("kind") or "").strip().lower()
     if kind and kind not in KINDS:
@@ -414,7 +416,7 @@ def _merge(led, session):
         keys = [("defect", _norm(f["defect"]))] + [("where", f["lens"], w) for w in places]
         if f["rule"]:
             keys.append(("rule", _norm(f["rule"])))
-        gate = _kind(f) or "none"  # an unjudged finding joins an ungated one
+        gate = (_kind(f) or "none", f["lens"] == TEST_CUT)  # an unjudged finding joins an ungated one; a test cut merges only with test cuts
         keys = [(gate, *k) for k in keys]  # findings with different gates never merge
         target = next((by_key[k] for k in keys if k in by_key), None)
         if target is None:
@@ -450,7 +452,7 @@ def verdict(led, session, fid, reader, status, priority="", blocker="", evidence
         if priority not in SCALE:
             raise Refused("a confirmed finding takes its priority here. Fix: pass --priority P0, P1 or P2")
         proof = _join(row["evidence"], evidence)
-        reds = row.get("red", "").split()  # a ledger from before the red field has none
+        reds = row.get("red", "").split() if row["lens"] == TEST_CUT else []  # a ledger from before the red field has none
         if reds and (not all(t in proof for t in reds) or not re.search(r"\bfail", proof, re.I)):
             status, priority = "unproven", None
             blocker = f"no failing run: remove the guarded line, run {', '.join(reds)} and pass its failure as evidence"
@@ -989,34 +991,47 @@ def _file_design_story(ctx, text, key, title, body_text, parent, labels=(), owed
 
 
 def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=None):
-    """Write the body, run its format, repo name and board fit checks; the first refusal raises. The open stories that
-    share a file are read from the format check's `MISSING Open story #N` lines, so the body can name them as related. A
-    check that cannot run gives none; the gate after it says why. `fs` are one job's findings; `rewrite` is passed to `body`: the rewrite story's
-    number, for a P0 patch the target design otherwise holds; `plan` is the recorded plan group holding `fs`, else None."""
+    """Write the body, run its format, repo name and board fit checks; the first refusal raises. The title and the body
+    first lose the names of the owner's other repos, as closing a story does, so the story says "another repo" where its
+    evidence named one. The open stories that share a file are read from the format check's `MISSING Open story #N` lines,
+    so the body names them as related; the body is written again, three times at most, while the format check names one it
+    lacks, since a story filed moments earlier can show on GitHub only by a later run. A check that cannot run gives none.
+    `fs` are one job's findings; `rewrite` is passed to `body`: the rewrite story's number, for a P0 patch the target design
+    otherwise holds; `plan` is the recorded plan group holding `fs`, else None. Returns the title with the names scrubbed."""
+    from lib import repo_name_guard  # noqa: PLC0415  findings.py is shared, so the module loads by path
     target = led["target"]
+    names = repo_name_guard.others(repo)
+    title = repo_name_guard.scrub(title, names)
     # A bare name the target root lacks is no file to edit or create: a fix may mean a same-named file deeper in the repo.
     named = {n for f in fs for n in FILE_NAME.findall(f["fix"]) if "/" in n or (Path(target) / n).exists()}
     files = list(dict.fromkeys(files + sorted(named)))
     new = [p for p in files if not (Path(target) / p).exists()]
-    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite, target=target, plan=plan), encoding="utf-8")
+
+    def draft(near):
+        return repo_name_guard.scrub(body(epic, fs, files, near=near, new=new, rewrite=rewrite, target=target, plan=plan), names)
+    text.write_text(draft([]), encoding="utf-8")
     if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:
         raise Refused(f"{', '.join(unheld)} is held by no story. Fix: the story for its job must carry the finding")
     fmt = [sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"]
     env = {**os.environ, "OLIVERCODE_HEADLESS": "1"} if plan else None  # the recorded plan's reader is the role read the format check asks for
-    try:
-        out = run(fmt, cwd=target, env=env).stdout
-    except OSError:
-        out = ""
-    near = sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
-    if near:
-        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite, target=target, plan=plan), encoding="utf-8")
-    _gate(fmt, f"{title}: story format", target, env)
+    near = set()
+    for writes in range(4):
+        try:
+            _gate(fmt, f"{title}: story format", target, env)
+            break
+        except Refused as e:
+            lacking = {int(n) for n in re.findall(r"MISSING Open story #(\d+)", str(e))} - near
+            if not lacking or writes == 3:
+                raise
+            near |= lacking
+            text.write_text(draft(sorted(near)), encoding="utf-8")
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text), "--repo", repo],
           f"{title}: repo name check", target)
     fit = _gate(["olivercode", "board", "fit", str(text), "--title", title, "--config", str(config)],
                 f"{title}: board fit", target)
     if fit.strip():
         print(fit.strip())
+    return title
 
 
 def _mark(led, key):
@@ -1249,7 +1264,7 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     continue
                 target = epic if dry_run else _epic_for(ctx, epic, pri)
                 try:
-                    _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite, plan=plan_group)
+                    title = _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite, plan=plan_group)
                 except Refused as e:  # a format, name or fit refusal holds this story alone; the next run tries it again
                     for x in fs:
                         if not dry_run:

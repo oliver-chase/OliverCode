@@ -48,7 +48,7 @@ An audit split across sessions stays one audit, run through `python3 $OC/skills/
 
 - **One coordinator.** The session that starts the audit runs `python3 $OC/skills/audit/scripts/findings.py LEDGER start --target T --coordinator <its session> --chunks a,b,c` and owns it to the final report. It alone runs `verdict`, `file` and `report --full`, and it is the only session that files issues
 - **One ledger and one scale.** Each chunk session records every finding with `python3 $OC/skills/audit/scripts/findings.py LEDGER add --chunk C` in the one schema (lens, priority, `file:line`, defect, evidence, fix, the `--job` it belongs to, and, when a rule is broken, `--rule`; a test cut also `--red`, its kept test), then runs `done --chunk C`. Ids run F1, F2 across all chunks and every priority is P0, P1 or P2
-- **Findings at any point.** A chunk adds a finding while verdicts and filing are under way, until its own `done`. Filing and the report merge duplicates across chunks first, never into a finding already filed or dropped, keeping the higher priority and joining one rule broken in several chunks into one finding
+- **Findings at any point.** A chunk adds a finding while verdicts and filing are under way, until its own `done`. Filing and the report merge duplicates across chunks first, never into a finding already filed or dropped, keeping the higher priority and joining one rule broken in several chunks into one finding. A test cut never merges into another lens's finding, so its kept test keeps its failing run
 - **One report.** The coordinator files each finding with `file --id F3 --issue N --session S`, then `report --full` prints the whole report, with the Findings table in one priority order
 
 ## Priorities
