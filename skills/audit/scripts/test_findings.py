@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 import audit
 import audit_ledger
 import findings
-from test_screens import _sealed_inside
+from _support import _sealed_inside, linked_worktree, temp_dir
 
 sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
@@ -152,8 +152,7 @@ class Base(unittest.TestCase):
 
 class OneLedger(Base):
     def test_a_worktree_with_no_backlog_config_reads_the_main_checkouts(self):
-        from _support import linked_worktree
-        main, work = linked_worktree(tempfile.mkdtemp())
+        main, work = linked_worktree(temp_dir(self))
         (main / "docs").mkdir()
         (main / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "r"}')  # not tracked, so the worktree has none
         self.assertEqual("o/r", findings._slug(work)[1])

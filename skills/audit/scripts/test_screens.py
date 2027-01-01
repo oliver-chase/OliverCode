@@ -1,7 +1,6 @@
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,15 +10,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 import screens
-from lib import model
+from _support import _sealed_inside
 
 FIXTURE = Path(__file__).parent / "fixtures" / "screens-app"
 SERVE = ["python3", "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", str(FIXTURE)]
-
-def _sealed_inside():
-    """True when this run is already inside a sandbox-exec, which cannot run inside itself."""
-    return os.environ.get(model.SEALED_ENV) == "1" or sys.platform == "darwin" and subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "true"], capture_output=True).returncode != 0
-
 
 FORM = "<form id={0}><input name={0}> {1}</form>"
 HEAD = ("<body><script>var d=(f,v)=>{f.value=v;delete localStorage[f.name]};onload=()=>{for(const i of document.querySelectorAll('input'))i.value=localStorage[i.name]||''};"

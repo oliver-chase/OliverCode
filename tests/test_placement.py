@@ -10,11 +10,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, run_guard, scratch_repo, temp_dir
 
 from lib import cmd_land, land_steps, maintain, placement, placement_gate, policy, repo_gates  # noqa: E402
 
-GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 
 def make_config(root, watch, allow=()):
@@ -430,8 +429,7 @@ class TestViolation(unittest.TestCase):
 
 class TestGuardScript(unittest.TestCase):
     def run_guard(self, command, cwd):
-        payload = json.dumps({"tool_input": {"command": command}, "cwd": str(cwd)})
-        done = subprocess.run([sys.executable, str(GUARD)], input=payload, capture_output=True, text=True)
+        done = run_guard({"tool_input": {"command": command}, "cwd": str(cwd)})
         return done.returncode, done.stdout
 
     def test_a_command_that_only_names_git_clone_is_not_a_clone(self):

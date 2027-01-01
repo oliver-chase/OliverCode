@@ -24,6 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+PRETOOL_GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 ISOLATION = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 # The suite runs with a throwaway HOME, so no test can back up, relink or rewrite the owner's
@@ -67,7 +68,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 # A sandbox that refuses `ps` fails no test: every reader of the process table goes through process_table._ps, and here a refused
 # `ps` reads as an empty table. A test that wants rows patches _ps itself, and where `ps` runs the real table is read.
-from lib import process_table  # noqa: E402
+from lib import model, process_table  # noqa: E402
 
 _real_ps = process_table._ps
 
@@ -96,7 +97,6 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
 def unseal_git(case):
     """Patch model.sealed to seal nothing, for the span of `case`: a worktree's own git calls are sealed from the owner's sign-ins
     (gitfiles.run, #3686), and a test about something else runs it plain, as it did before that seal existed."""
-    from lib import model  # local: a module every test file need not import
     case.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))
 
 
@@ -196,10 +196,10 @@ def commit_paths(repo, message, *paths):
 
 
 def write_files(root, files):
-    """Write each path of FILES under ROOT with its text, making the folders."""
+    """Write each path of FILES under ROOT with its text or bytes, making the folders."""
     for rel, body in files.items():
         (Path(root) / rel).parent.mkdir(parents=True, exist_ok=True)
-        (Path(root) / rel).write_text(body)
+        (Path(root) / rel).write_bytes(body if isinstance(body, bytes) else body.encode())
 
 
 def scratch_repo(path, *, bare=False, branch=None, identity=True, files=None):
@@ -235,6 +235,11 @@ def linked_worktree(home, branch="story/1"):
     work = Path(home) / "work"
     git(main, "worktree", "add", "-q", "-b", branch, str(work))
     return main, work
+
+
+def _sealed_inside():
+    """True when this run is already inside a sandbox-exec, which cannot run inside itself."""
+    return os.environ.get(model.SEALED_ENV) == "1" or sys.platform == "darwin" and subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "true"], capture_output=True).returncode != 0
 
 
 class RepoCase(unittest.TestCase):
@@ -294,6 +299,11 @@ def run_hook(script, payload, env=None, raw=False):
     """Run a hook script with `payload` (a dict, or text when raw) on stdin and return the CompletedProcess."""
     return subprocess.run([sys.executable, str(script)], input=payload if raw else json.dumps(payload),
                           capture_output=True, text=True, env=env if env is not None else os.environ.copy())
+
+
+def run_guard(payload, env=None):
+    """Run the PreToolUse guard on PAYLOAD (a dict) and return the CompletedProcess; each caller reads the output it needs."""
+    return run_hook(PRETOOL_GUARD, payload, env)
 
 
 def run_install(claude, owner=False, **extra_patches):

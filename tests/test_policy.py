@@ -2,23 +2,18 @@
 
 import json
 import os
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, run_guard as call_guard, scratch_repo, temp_dir
 
 from lib import policy  # noqa: E402
 
-GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
-
-
 def run_guard(repo, tool_input, log, cwd=None, local=None):
-    payload = json.dumps({"tool_input": tool_input, "cwd": str(cwd or repo)})
     env = {**os.environ, "OLIVERCODE_FAILURE_LOG": str(log), **({"OLIVERCODE_LOCAL_CONFIG": str(local)} if local else {})}
-    done = subprocess.run([sys.executable, str(GUARD)], input=payload, capture_output=True, text=True, env=env)
+    done = call_guard({"tool_input": tool_input, "cwd": str(cwd or repo)}, env)
     return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
 
 

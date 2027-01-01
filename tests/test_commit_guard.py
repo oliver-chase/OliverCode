@@ -1,8 +1,6 @@
 import json
-import subprocess
-import sys
 
-from _support import REPO_ROOT, RepoCase, git, load_script
+from _support import RepoCase, git, load_script, run_guard
 
 guard = load_script("scripts/hooks/commit_guard.py")
 
@@ -103,11 +101,8 @@ class TestCommitGuard(RepoCase):
 
     def test_the_hook_prints_a_deny_decision(self):
         self.gates(point_git_at_them=False)
-        hook = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
         # A verb split by quoting (git "com""mit" -n -m x) still reaches commit_guard.
         for command in ("git commit -m x", 'git "com""mit" -n -m x'):
-            payload = json.dumps({"cwd": str(self.repo), "tool_input": {"command": command}})
-            out = subprocess.run([sys.executable, str(hook)], input=payload,
-                                 capture_output=True, text=True)
+            out = run_guard({"cwd": str(self.repo), "tool_input": {"command": command}})
             decision = json.loads(out.stdout)["hookSpecificOutput"]
             self.assertEqual((out.returncode, decision["permissionDecision"]), (0, "deny"), command)

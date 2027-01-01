@@ -11,14 +11,13 @@ import time
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
+from _support import PRETOOL_GUARD, REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 from lib import cmd_ghreplay, cmd_repo, failure_log, gh_budget, gh_cost, policy  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
 
-GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 WATCH = REPO_ROOT / "scripts" / "hooks" / "gh_watch.py"
 
 
@@ -228,8 +227,8 @@ class TestCallCap(Isolated):
 
     def test_the_guard_refuses_a_gh_call_past_the_cap(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_CALLS_PER_MINUTE": "1"}):
-            first = self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})
-            second = self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})
+            first = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})
+            second = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})
         self.assertIsNone(first)
         self.assertIn("gh calls in the last minute", second["permissionDecisionReason"])
 
@@ -276,9 +275,9 @@ class TestPointsReserve(Isolated):
 
     def test_a_rest_call_passes_the_points_hold_that_stops_a_graphql_call(self):
         self.low_reading()
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}, "tool_use_id": "t"}))
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"}}))
-        out = self.hook(GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}})
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}, "tool_use_id": "t"}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"}}))
+        out = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}})
         self.assertIn("50 GraphQL points", out["permissionDecisionReason"])
         pending = {k: v for k, v in json.loads((self.home / "gh-pending.json").read_text()).items() if k != "v"}
         self.assertEqual(["t"], list(pending), "only the REST call under its tool id is costed, and the refused GraphQL call is not")
@@ -286,7 +285,7 @@ class TestPointsReserve(Isolated):
 class TestHooks(Isolated):
     def test_a_mixed_git_and_gh_command_refuses_only_the_gh_step_while_held(self):
         gh_budget.note_limit()
-        out = self.hook(GUARD, {"tool_input": {"command": "git add a.txt && gh issue close 5 && git status; git log\ncd x; gh pr list"}})
+        out = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "git add a.txt && gh issue close 5 && git status; git log\ncd x; gh pr list"}})
         self.assertEqual("ask", out["permissionDecision"])
         run = subprocess.run(["bash", "-c", out["updatedInput"]["command"].replace("git add a.txt", "echo ADD").replace("git status", "echo STATUS")
                               .replace("git log", "echo LOG").replace("cd x", "true")], capture_output=True, text=True)
@@ -297,19 +296,19 @@ class TestHooks(Isolated):
 
     def test_the_free_rate_limit_query_and_other_commands_always_pass(self):
         gh_budget.note_limit()
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api rate_limit"}}))
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "ls -la"}}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api rate_limit"}}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "ls -la"}}))
 
     def test_writes_count_against_the_cap_and_reads_do_not(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_WRITES_PER_HOUR": "1"}):
-            self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
-            self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh issue close 5"}}))
-            out = self.hook(GUARD, {"tool_input": {"command": "gh issue comment 6 -b hi"}})
+            self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh issue list"}}))
+            self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh issue close 5"}}))
+            out = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh issue comment 6 -b hi"}})
         self.assertEqual("deny", out["permissionDecision"])
         self.assertIn("writes in the last hour", out["permissionDecisionReason"])
 
     def test_a_per_field_item_edit_is_denied_and_points_at_the_batch_script(self):
-        out = self.hook(GUARD, {"tool_input": {"command": "gh project item-edit --id X --field-id F"}})
+        out = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh project item-edit --id X --field-id F"}})
         self.assertIn("batch_project.py", out["permissionDecisionReason"])
 
     def test_a_gh_command_is_denied_while_held_and_says_until_when(self):
@@ -317,13 +316,13 @@ class TestHooks(Isolated):
         commands = ("cd x && gh project item-list 15", "python3 skills/backlog/scripts/complete_story.py --story 5",
                     "for n in 1 2; do gh issue view $n; done", "git status; if true; then gh issue close 1; fi",
                     "git status | gh issue list", "git log $(gh issue list)", "gh issue list")  # last three: no safe split
-        outs = [self.hook(GUARD, {"tool_input": {"command": command}}) for command in commands]
+        outs = [self.hook(PRETOOL_GUARD, {"tool_input": {"command": command}}) for command in commands]
         self.assertEqual(["deny"] * len(commands), [out["permissionDecision"] for out in outs])
         self.assertIn("until about", outs[0]["permissionDecisionReason"])
 
     def test_the_batching_script_passes_a_hold_so_it_can_queue_without_a_gh_call(self):
         gh_budget.note_limit()
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "python3 skills/backlog/scripts/batch_project.py --input work.json"}}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "python3 skills/backlog/scripts/batch_project.py --input work.json"}}))
 
     def test_a_crash_past_every_guard_exits_zero_and_is_noted(self):  # F14
         env = {**os.environ, "OLIVERCODE_HOME": str(self.home)}
@@ -335,10 +334,10 @@ class TestHooks(Isolated):
     def test_the_share_setting_holds_a_headless_session_and_not_the_owners(self):
         close = {"tool_input": {"command": "gh issue close 5"}}
         self.hook_env = {"OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "1", "OLIVERCODE_HEADLESS": "1"}
-        self.assertIsNone(self.hook(GUARD, close))
-        self.assertIn("The drain has made 1 GitHub writes", self.hook(GUARD, close)["permissionDecisionReason"])
+        self.assertIsNone(self.hook(PRETOOL_GUARD, close))
+        self.assertIn("The drain has made 1 GitHub writes", self.hook(PRETOOL_GUARD, close)["permissionDecisionReason"])
         self.hook_env["OLIVERCODE_HEADLESS"] = ""
-        self.assertIsNone(self.hook(GUARD, close))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, close))
 
 class TestOnlyARealRefusalHolds(Isolated):
     """#1683: a hold starts from an error gh or its API reports, never from printed or quoted text."""
@@ -627,7 +626,7 @@ class TestEveryWriteIsCounted(Isolated):
                 why, count = self.ran(command)
                 self.assertIn("Send one write per command", why)
                 self.assertEqual(0, count)
-        out = self.hook(GUARD, {"tool_input": {"command": "git status && cat list | xargs gh issue close"}})
+        out = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "git status && cat list | xargs gh issue close"}})
         self.assertEqual("deny", out["permissionDecision"])
         why, count = self.ran("gh project item-edit --id x --field-id y --text z")  # a per-field card edit is refused too
         self.assertIn("per-field `gh project item-edit`", why)
@@ -653,7 +652,7 @@ class TestEveryWriteIsCounted(Isolated):
                     self.assertEqual(("", 0), self.ran(command, folder))
         subprocess.run(["git", "-C", str(repo), "add", "w.sh"], check=True)
         self.assertEqual(("", 0), self.ran("bash w.sh", repo))
-        out = self.hook(GUARD, {"tool_input": {"command": "bash w.sh"}, "cwd": str(loose)})
+        out = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "bash w.sh"}, "cwd": str(loose)})
         self.assertEqual("deny", out["permissionDecision"])
 
     def test_one_write_counts_once_and_reads_count_nothing_even_in_a_loop(self):
@@ -837,17 +836,17 @@ class TestResourceHold(Isolated):
 
     def test_a_graphql_limit_holds_graphql_calls_and_rest_calls_still_run(self):
         self._graphql_out()
-        denied = self.hook(GUARD, {"tool_input": {"command": "gh issue close 783"}})
+        denied = self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh issue close 783"}})
         self.assertIn("GraphQL rate limit", denied["permissionDecisionReason"])
         self.assertIn("REST calls still run", denied["permissionDecisionReason"])
         self.assertIn("gh-limit queue", denied["permissionDecisionReason"])
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/783 -f state=closed"}}))
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/783"}}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/783 -f state=closed"}}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/783"}}))
 
     def test_a_rest_limit_leaves_graphql_free(self):
         self.hook(WATCH, {"tool_input": {"command": "gh api repos/o/r/issues"}, "tool_response": {"stderr": "gh: API rate limit exceeded for user ID 1. HTTP 403"}})
-        self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}}))
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
+        self.assertTrue(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}}))
+        self.assertIsNone(self.hook(PRETOOL_GUARD, {"tool_input": {"command": "gh issue list"}}))
 
     def test_the_hold_runs_to_the_reset_the_account_reports_and_clears_itself(self):
         now = time.time()

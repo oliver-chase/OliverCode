@@ -1,16 +1,13 @@
 """Tests for scripts/lib/local_config.py: machine paths stay out of tracked files."""
 import json
 import os
-import subprocess
-import sys
 import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from _support import REPO_ROOT, started, temp_dir  # noqa: E402
+from _support import REPO_ROOT, git, scratch_repo, started, temp_dir, write_files  # noqa: E402
 from lib import cmd_install, local_config  # noqa: E402
 
 
@@ -28,14 +25,8 @@ class LocalConfig(unittest.TestCase):
     def test_backlog_config_reads_the_engine_branch_copy_for_a_maintainer_only(self):
         """An engineBranch names where OliverCode's settings are read; else the checkout's copy."""
         repo = temp_dir(self) / "oc"
-        (repo / "docs").mkdir(parents=True)
-        def git(*a):
-            subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
-        git("init", "-q", "-b", "staging")
-        git("remote", "add", "origin", "https://github.com/me/oc.git")
-        (repo / local_config.BACKLOG_CONFIG).write_text('{"errorEpic": 2561}')
-        git("add", ".")
-        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        scratch_repo(repo, branch="staging", files={local_config.BACKLOG_CONFIG: '{"errorEpic": 2561}'})
+        git(repo, "remote", "add", "origin", "https://github.com/me/oc.git")
         (repo / local_config.BACKLOG_CONFIG).write_text('{"errorEpic": 722}')
         started(self, mock.patch.object(local_config, "OC_ROOT", repo))
         for engine, want in (("staging", 2561), (None, 722)):
@@ -43,10 +34,9 @@ class LocalConfig(unittest.TestCase):
                 self.write({"engineBranch": engine})
                 self.assertEqual(local_config.backlog_config(repo)["errorEpic"], want)
         other = temp_dir(self) / "other"  # a second repo with its own origin reads its own copy whatever the engine branch
-        (other / "docs").mkdir(parents=True)
-        subprocess.run(["git", "-C", str(other), "init", "-q"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(other), "remote", "add", "origin", "https://github.com/me/other.git"], check=True, capture_output=True)
-        (other / local_config.BACKLOG_CONFIG).write_text('{"errorEpic": 9}')
+        scratch_repo(other)
+        git(other, "remote", "add", "origin", "https://github.com/me/other.git")
+        write_files(other, {local_config.BACKLOG_CONFIG: '{"errorEpic": 9}'})
         self.write({"engineBranch": "staging"})
         self.assertEqual(9, local_config.backlog_config(other)["errorEpic"])
 

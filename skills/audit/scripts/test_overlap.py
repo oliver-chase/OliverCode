@@ -5,7 +5,6 @@ import contextlib
 import io
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +13,9 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import git, scratch_repo, temp_dir, write_files  # noqa: E402
 
 import overlap
 from overlap import main
@@ -30,11 +32,10 @@ FILES = {"helper_mod.py": HELPER, "test_pair.py": TESTS}
 
 
 def git_repo(d, files):
-    """Writes files into the folder d and stages them in a new git repo there."""
-    for name, text in files.items():
-        (Path(d) / name).write_text(text)
-    subprocess.run(["git", "init", "-q", d], check=True)
-    subprocess.run(["git", "-C", d, "add", "."], check=True)
+    """Writes files into the folder d and stages them in a scratch git repo there."""
+    scratch_repo(d)
+    write_files(d, files)
+    git(d, "add", ".")
 
 
 def screen(files, args=("overlap",), mutations=True, repo=None):
@@ -134,9 +135,7 @@ class ScreenTest(unittest.TestCase):
             self.assertEqual([], [p.name for p in Path(tmp).iterdir() if p.is_dir()])
 
     def test_a_killed_run_untouched_for_a_day_is_cleared_when_a_run_starts_and_a_run_changed_within_a_day_stays(self):
-        d, tmp = tempfile.mkdtemp(), tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d)
-        self.addCleanup(shutil.rmtree, tmp)
+        d, tmp = temp_dir(self), temp_dir(self)
         git_repo(d, FILES)
         killed, working = Path(tmp, "overlap-" + "a" * 12), Path(tmp, "overlap-" + "b" * 12)
         killed_results = Path(tmp, "overlap-" + "a" * 12 + ".jsonl")
@@ -153,8 +152,7 @@ class ScreenTest(unittest.TestCase):
         self.assertTrue(working.exists())
 
     def test_two_breaks_of_equal_size_in_one_second_each_run_their_own_source(self):
-        root = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, root)
+        root = temp_dir(self, resolve=True)
         (root / "test_pair.py").write_text("import unittest\nimport helper_mod\n\n\nclass Same(unittest.TestCase):\n"
                                            "    def test_v(self):\n        self.assertEqual(helper_mod.v, 222)\n")
         helper = root / "helper_mod.py"
@@ -166,8 +164,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual([1, 0], codes)
 
     def test_a_parent_killed_during_a_hanging_test_leaves_no_test_running_after_the_limit(self):
-        root = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, root)
+        root = temp_dir(self, resolve=True)
         pid_file = root / "pid.txt"
         (root / "test_pair.py").write_text("import os, time, unittest\n\n\nclass Hang(unittest.TestCase):\n"
                                            "    def test_hang(self):\n"
@@ -210,8 +207,7 @@ class ScreenTest(unittest.TestCase):
         self.assertIn(f"module\t{root / 'helper_mod.py'}\t22\t18", rows)
 
     def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
-        pids = Path(tempfile.mkdtemp()).resolve() / "pids.txt"
-        self.addCleanup(shutil.rmtree, pids.parent)
+        pids = temp_dir(self, resolve=True) / "pids.txt"
         stuck_helper = ("import subprocess\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n"
                         f"    with open({str(pids)!r}, 'a') as out:\n        out.write(str(p.pid) + '\\n')\n"
                         "    return x + 1\n\ndef g():\n    return 2\n")
