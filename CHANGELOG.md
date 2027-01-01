@@ -24,7 +24,7 @@ A builder reproduces a fault before it repairs it. A story closes only on a comm
 
 ### Less to maintain
 
-Install, health and maintenance do each job once, daily maintenance prints only a step that needs a decision, and each shared rule lives in one place. A repo OliverCode set up pushes on a computer that has no OliverCode.
+Install, health and maintenance do each job once, daily maintenance prints only a step that needs a decision, and each shared rule lives in one place. A repo OliverCode set up pushes on a computer that has no OliverCode. The tests also pass on a machine that keeps Maven in a system folder.
 
 ## 3.3.1 - 2026-12-31
 
