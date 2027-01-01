@@ -79,7 +79,7 @@ flowchart LR
 
 The module `saved_state.py` in the basics layer holds the registry of saved files (`FILES`), and the calls `read`, `write` and `append`, built on the lock and the temp-file write in `failure_log`. A name not in `FILES` is refused.
 
-This table is partial: it names three saved files. `saved_state.FILES` in `scripts/lib/saved_state.py` is the full list, with each file's form, writer, version, limit and whether it loses work.
+This table is partial: it names three of the 63 rows of `saved_state.FILES` in `scripts/lib/saved_state.py`, the full list, with each file's form, writer, version, limit and whether it loses work.
 
 | File | Form | Writers | Readers | Limit | Loses work |
 |---|---|---|---|---|---|

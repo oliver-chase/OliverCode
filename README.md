@@ -97,24 +97,11 @@ The framework is implemented primarily in Python and integrates with Git, GitHub
 
 ### Install
 
-Clone the repository:
+Open the cloned OliverCode folder in Claude Code and say:
 
-```bash
-git clone <repo-url-or-fork-url> OliverCode
-cd OliverCode
-```
+> Set this up for me
 
-Install OliverCode:
-
-```bash
-python3 scripts/olivercode install
-```
-
-Verify the installation:
-
-```bash
-python3 scripts/olivercode health
-```
+Clone the repository first, with `git clone <repo-url-or-fork-url> OliverCode`. The `olivercode-adoption` skill runs each step in [docs/SETUP.md](docs/SETUP.md) and checks the result with `python3 scripts/olivercode health`.
 
 ### Onboard repositories
 

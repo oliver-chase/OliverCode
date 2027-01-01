@@ -62,6 +62,6 @@ How success is judged: <metric or test>
 
 ## After approval
 
-1. An approved plan's steps are filed through the `backlog` skill as stories. The backlog filing check requires a Measure line on a story that adds a file, sizes M or more, is an epic, or repairs a function in the last 30 days
+1. An approved plan's steps are filed through the `backlog` skill as stories. The backlog filing check requires a Measure line on a story that adds a file, sizes M or more, is an epic, or repairs a function in the last 30 days. Write each story's number (#N) into the plan beside its step, so `olivercode maintain` can see when all its stories close and file the plan's removal
 2. Run `olivercode drain REPO` to build the stories
 3. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main

@@ -118,7 +118,7 @@ OliverCode is the shared orchestration framework: standards (`docs/RULES.md`), s
 
 ## Skill placement
 
-The `skills/` folder holds engineering-method skills and the framework's own tooling as git-tracked content, indexed in `skills/INDEX.md`. Any other skill there is drift to remove. To add one, create `skills/<name>/SKILL.md`, add its row to `skills/INDEX.md` in the same change and run `scripts/olivercode install`, which links it into `~/.claude/skills/`. `validate.sh` checks the index and `olivercode health` checks the links. `.claude/skills/olivercode-adoption` is the one project-level skill.
+The `skills/` folder holds engineering-method skills and the framework's own tooling as git-tracked content, indexed in `skills/INDEX.md`. Any other skill there is drift to remove. To add one, create `skills/<name>/SKILL.md`, add its row to `skills/INDEX.md` in the same change and run `scripts/olivercode install`, which links it into `~/.claude/skills/`. `validate.sh` checks the index and `olivercode health` checks the links. `skills/olivercode-adoption` is the one project-level skill, and `.claude/skills/olivercode-adoption` links to it.
 
 ## Documents
 
