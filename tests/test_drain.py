@@ -819,80 +819,22 @@ class DrainCase(Patched):
                 if closed:
                     self.assertEqual(((report, "met"), []), (io.close_args, io.comments))
 
-    def test_an_audit_story_runs_its_reader_waves_and_marks_only_the_files_a_reader_finished(self):  # #2004
+    def test_an_audit_story_runs_the_one_audit_command_and_the_builders_note_comes_from_its_record(self):  # #2004
         audit = issue(1, "Read with the audit skill.", title="Audit the repo")
         self.assertEqual([True, False], [drain_story.is_audit(audit), drain_story.is_audit(issue(2, "audit skill"))])
         io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
-        io.read_waves = lambda wt, keep: (["a.py: finding 1"], ["b.py"])
         notes = self.notes_seen(io)
-        _, _, st = self.run_drain(io)
-        self.assertIn("a.py: finding 1", notes[0])
-        self.assertIn("b.py", notes[0])
+        with mock.patch.object(drain_story.audit, "run", return_value=("/h/ledger.json", {"findings": [1, 2]}, {"b.py": "the reader left it unread"})) as ran:
+            self.run_drain(io)
+        self.assertEqual(("story-1", 1), (ran.call_args.args[1], ran.call_args.kwargs["story"]))
+        self.assertIn("2 findings in the audit record /h/ledger.json", notes[0])
         self.assertIn("docs/AUDITED.txt", notes[0])
         self.assertIn("b.py", " ".join(body for _, body in io.comments))
-        io.read_waves, io.on_main, st["fix"] = lambda wt, keep: ([], []), set(), {1: "fix text"}  # #2478: a retry finds every file read and keeps the first pass's findings
-        io.build = lambda i, wt, note: notes.append(note) or {"done": True, "summary": "Run output: ok"}
-        drain_story.work_story(io, audit, st, mock.Mock())
-        self.assertTrue(notes[-1].startswith("fix text") and "a.py: finding 1" in notes[-1], notes[-1])
-        marked, ran = [], []
-
-        def tool(argv, **kw):
-            name, rest = Path(argv[1]).name, argv[2:]
-            if name == "audit_ledger.py" and "--batches" in rest:
-                out = "# batch 1: 2 files, 4 lines\na.py\nb.py\n# batch 2: 1 files, 2 lines\nc.py\nbatches: 2"
-            elif name == "audit_ledger.py":
-                marked.append(Path(rest[-1]).read_text().split())
-                out = ""
-            else:
-                out = "readers: 1"
-            return mock.Mock(returncode=0, stdout=out)
-        replies = iter([{"code": 0, "text": "Found: none\nUnread: b.py"}, {"code": 1, "text": ""}])
-        with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: ran.append(a[0]) or next(replies)):
-            _, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
-        self.assertEqual(([["a.py"]], ["b.py", "c.py"], 2), (marked, unread, len(ran)))
-        marked.clear()
-        replies = iter([{"code": 0, "text": "Found: none\nUnread: ./b.py"}, {"code": 0, "text": "Found: none\nUnread: none"}])  # a file named in another form leaves its batch unread
-        with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: next(replies)):
-            _, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
-        self.assertEqual(([["c.py"]], ["a.py", "b.py"]), (marked, unread))
-        marked.clear()  # #3766: findings are kept before the files are marked, and a reply with no findings line or an unsaved one leaves them pending
-        order = []
-        tool_marked = lambda argv, **kw: (order.append("marked") if "--mark" in argv else None) or tool(argv, **kw)
-        for reply, keeps, want in (("Found: a.py:3 bug\nFound: a.py:9 bug\nUnread: none", True, ["keep", "marked"] * 2),  # two batches
-                                   ("Found: none\nUnread: none", True, ["keep", "marked"] * 2),
-                                   ("Found: a.py:3 bug\nUnread: none", False, ["keep"] * 2),
-                                   ("ok\nUnread: none", True, [])):
-            order.clear()
-
-            def keep(text):
-                order.append("keep")
-                if not keeps:
-                    raise OSError("list not writable")
-            with mock.patch.object(cmd_drain.subprocess, "run", tool_marked), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: {"code": 0, "text": reply}):
-                _, left = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"), keep)
-            self.assertEqual((want, bool(left)), (order, "marked" not in want), reply)
-        broken = mock.Mock(returncode=2, stdout="", stderr="ledger unreadable")
-        with mock.patch.object(cmd_drain.subprocess, "run", return_value=broken), self.assertRaisesRegex(RuntimeError, "ledger unreadable"):
-            drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
         io = FakeIo([audit])
-        io.read_waves = mock.Mock(side_effect=RuntimeError("ledger unreadable"))
-        _, _, st = self.run_drain(io)
+        with mock.patch.object(drain_story.audit, "run", side_effect=drain_story.audit.Refused("held by session 'chat'")):
+            self.run_drain(io)
         self.assertEqual(([], [1]), (io.started, [n for n, _ in io.comments]))
-        self.assertIn("ledger unreadable", io.comments[0][1])
-
-    def test_the_readers_mark_the_story_worktree_and_leave_the_checkout_the_drain_started_from_unchanged(self):
-        root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n"})
-        wt = temp_dir(self) / "story"
-        git(root, "worktree", "add", "-q", "-b", "story", str(wt))
-        io, real = drain_io.Io(root, "o/r"), subprocess.run
-        with mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: {"code": 0, "text": "Found: none\nUnread: none"}), \
-                mock.patch.object(drain_io, "AUDIT_SCRIPTS", REPO_ROOT / "skills" / "audit" / "scripts"), \
-                mock.patch.object(drain_io.subprocess, "run", lambda argv, **kw: mock.Mock(returncode=0, stdout="readers: 1") if Path(argv[1]).name == "load_guard.py" else real(argv, **kw)):
-            _, unread = io.read_waves(wt)
-        self.assertEqual([], unread)
-        self.assertIn("a.py", (wt / "docs" / "AUDITED.txt").read_text())
-        self.assertFalse((root / "docs" / "AUDITED.txt").exists())
-        self.assertEqual("", git(root, "status", "--porcelain").stdout)
+        self.assertIn("held by session 'chat'", io.comments[0][1])
 
     def test_a_policy_stopped_builder_is_not_restarted_and_the_owner_hears_once(self):
         stop = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "scripts/lib/x.py:4 owner identifier", "file": "scripts/lib/x.py"}

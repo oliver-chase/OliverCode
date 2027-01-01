@@ -190,6 +190,7 @@ class OneLedger(Base):
         with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
             path = home / "audits" / "owner__repo" / "AUDIT-FINDINGS.json"
             findings.start(path, "repo", "lead", ["a"])
+            self.assertRefused(findings.start, Path(self.tmp.name) / "none.json", "", "lead", ["a"])  # no target named
             path.write_text("{torn")
             self.assertRefused(findings.load, path)
             self.assertEqual("{torn", next((home / "backups").glob("AUDIT-FINDINGS.json.bad-*")).read_text())
@@ -213,7 +214,9 @@ class OneLedger(Base):
             self.assertEqual(sorted(findings.load(three)["chunks"]), ["a", "b", "c"])
 
     def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
+        findings.save(self.path, {**self.led, "steps": []})  # an open audit, since the report step is not done
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
+        findings.save(self.path, self.led)
         for chunk, bad in (("skills", item(priority="high")), ("skills", item(lens="style")), ("skills", item(fix="")),
                            ("nowhere", item()), ("skills", item(kind="strategic", evidence="users say it feels slow")),
                            ("skills", item(kind="opinion"))):

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from lib import agent_loop, brief, drain_io, failure_log, figures, gitfiles, gh_budget, local_config, owner_queue, placement, run_scope, spend_record, standard
+from lib import agent_loop, drain_io, failure_log, figures, gitfiles, gh_budget, local_config, owner_queue, placement, run_scope, spend_record, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
 from lib.story_state import Story, move
+
+sys.path.insert(0, str(local_config.OC_ROOT / "skills" / "audit" / "scripts"))
+import audit  # noqa: E402
 
 def is_audit(issue: dict) -> bool:
     """An audit story: its title starts with Audit and it names the audit skill."""
@@ -204,19 +208,6 @@ def save_found(report: str, repo: str, n: int) -> None:
             failure_log.record("found", f"story {n} found, not saved ({exc}): {text}", repo)
 
 
-def keep_findings(text: str, repo: str, n: int, report: Path) -> None:
-    """Save each finding in a reader's reply with its repo and story, before its files are marked read. A finding that reads as a secret is saved as the file it names and the story's saved reports, with none of its text.
-    A list that cannot be written is logged and raised, so the reader's files stay pending."""
-    try:
-        for line in found_in(text):
-            if owner_queue.holds_secret(line):
-                line = f"A finding in {m[0] if (m := re.match(r'[\w./-]+\.\w+', line)) else 'a file'} quotes a secret, so it is not kept here: read {report}"
-            owner_queue.save_found(line, repo=repo, story=n)
-    except Exception as exc:  # noqa: BLE001 -- logged, then the files stay pending
-        failure_log.record("found", f"story {n} audit findings not saved ({exc})", repo)
-        raise
-
-
 def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open with its card on Backlog, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
     The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
@@ -307,30 +298,16 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         worktree = io.worktree(n)
     except RuntimeError as exc:
         return io.keep_open(n, "environment", "none", f"Drain blocked: the worktree was not created: {exc}"), 0
-    if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
-        saved = failure_log.home() / "audits" / io.repo.name / "runs" / f"story-{n}-reports.md"
+    if is_audit(issue):  # the one audit command starts the readers a builder cannot, and the builder files and writes the report from its record
         try:
-            texts, unread = io.read_waves(worktree, lambda text: keep_findings(text, io.slug, n, saved))
-        except RuntimeError as exc:
-            return io.keep_open(n, "environment", "none", f"Drain blocked: the audit batches could not be listed: {exc}"), 0
-        findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
-        if any(texts) or unread or n not in findings:
-            reports = [t for t in texts if t]
-            body = "\n\n".join(reports)
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            failure_log.write_private(saved, body)  # a withheld secret's finding points here
-            if len(body) > brief.EXCERPT_CHARS:  # a brief cannot carry them, so the builder reads the file
-                where = f"{len(reports)} reader reports ({len(body)} characters) are saved whole in {saved}"
-                io.comment(n, f"Audit {where}.")
-                note = f"Reader findings from the runner's waves: {where}. Read that file in full and report every finding in it."
-            else:
-                note = "Reader findings from the runner's waves:\n\n" + body
-            note += "\n\nThe runner saved each `Found:` line on the findings list, where a chat files it, so the report needs no filing.\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
-            if unread:
-                io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
-                note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
-            findings[n] = note
-        note = findings[n]
+            path, led, unread = audit.run(str(worktree), f"story-{n}", story=n, stop=lambda: at_cap(state) or ("the end time was reached" if past_end(io, state) else ""))
+        except audit.Refused as exc:
+            return io.keep_open(n, "environment", "none", f"Drain blocked: the audit could not run: {exc}"), 0
+        note = (f"The runner read the files in waves and saved {len(led['findings'])} findings in the audit record {path}, with you as its coordinator, session story-{n}. "
+                "Verify, file and report from that record as the audit skill says.\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report.")
+        if unread:
+            io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
+            note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
     fix = state.get("fix", {}).pop(n, "")  # the drain's brief for a stopped story's one retry, which the builder's round starts from
     asked, turn_stops = False, 0
     tries, fixed, note = 0, bool(fix), "\n\n".join(t for t in (fix, note) if t)  # one restart, and only after a crash or a timeout, and one fix round after a refusal

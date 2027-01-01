@@ -36,9 +36,7 @@ gets its recommended answer applied and named in the story as `Open question:`, 
 Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
 whole-target route cannot file before its cut pass, or its plan. `report --full` prints the steps line first and exits 1 while a file is unread.
 
-For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000`, `load_guard.py`
-(its own docstring names the retry), ask owner for AUDIT_READER_LIMIT, then after each reader
-`findings.py LEDGER verdicts` and `audit_ledger.py <target> --mark FILE`.
+For reading in waves (the `read` step): `audit.py run TARGET --session S`, which adds each reader's findings to this ledger and marks their files read.
 
 For verification (in the `read` step): `audit_ledger.py <target> --check-claim FILE --claim TEXT`
 before readers start, `findings.py LEDGER verdicts --from FILE --claims DIR --session S` and
@@ -130,9 +128,18 @@ def save(path, led):
         raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then save again")
 
 
+def ledger_path(target):
+    """The one ledger of TARGET's audits, outside the repo: audits/OWNER__REPO/AUDIT-FINDINGS.json in the OliverCode home."""
+    return failure_log.home() / "audits" / _slug(target)[1].replace("/", "__") / "AUDIT-FINDINGS.json"
+
+
 def start(path, target, coordinator, chunks, route="whole"):
+    if not target:
+        raise Refused("no target named. Fix: pass --target with the repo to audit")
     if Path(path).exists():
-        raise Refused(f"{path} already holds an audit. Fix: every chunk adds to that ledger")
+        if "report" not in load(path).get("steps", []):
+            raise Refused(f"{path} already holds an audit. Fix: every chunk adds to that ledger")
+        Path(path).rename(Path(path).with_name(f"AUDIT-FINDINGS-{time.strftime('%Y-%m-%d-%H%M%S')}.json"))  # a finished audit is kept, and the epic is measured from it
     if not chunks:
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
     if route not in audit.ROUTES:

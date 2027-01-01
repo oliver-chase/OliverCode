@@ -79,7 +79,6 @@ class FakeIo:
     def claim(self, n, size=""): self.claimed_at[n] = 1.0
     def beat(self, building): self.beats = getattr(self, "beats", []) + [list(building)]
     def worktree(self, n): return Path(f"/wt/{n}")
-    def read_waves(self, wt, keep=None): return [], []
     repo = Path("/repo")
     def pending(self, n): return False
     no_validation = False

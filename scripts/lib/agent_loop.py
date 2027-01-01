@@ -1013,7 +1013,7 @@ def _log_totals() -> dict:
     if _LOGGED["key"] != key:
         totals: dict = {}
         for row in run_log_rows():
-            if not row.get("reader_failed"):  # as in SPEND
+            if not (row.get("reader_failed") or row.get("audit")):  # as in SPEND
                 k = (row.get("story"), row.get("slug"))
                 totals[k] = totals.get(k, 0.0) + float(row.get("cost_usd") or 0)
         _LOGGED.update(key=key, totals=totals)
@@ -1072,9 +1072,9 @@ def tell_slow_tests(reply: dict, session: str, n: int, tell) -> None:
 
 
 def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", reader_failed: bool = False,
-              kind: str = "overhead") -> None:
+              kind: str = "overhead", audit: bool = False) -> None:
     """Append one JSON line for a model call to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time.
-    A log that cannot be written never stops a loop."""
+    An `audit` row is an audit reader's: the run's limit counts its cost, and no story's own limit does. A log that cannot be written never stops a loop."""
     usage = reply.get("usage") or {}
     row = {"story": story, "round": n, "kind": kind, "model": model_name, "input": usage.get("input", 0), "output": usage.get("output", 0),
            "cache_read": usage.get("cache_read", 0), "cache_write": usage.get("cache_write", 0), "cost_usd": reply.get("cost_usd"),
@@ -1089,6 +1089,8 @@ def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", r
         row["slug"] = STORY_SLUG[owner]  # which repo's story this cost is, since two repos reuse a number
     if reader_failed:
         row["reader_failed"] = True  # its cost is logged and never counts toward BACKSTOP
+    elif audit:
+        row["audit"] = True  # as reader_failed, for the story's own limit
     else:
         SPEND[owner] = SPEND.get(owner, 0.0) + float(reply.get("cost_usd") or 0)
     if reply.get("usage_unknown"):

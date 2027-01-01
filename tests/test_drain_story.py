@@ -22,32 +22,6 @@ class UsageLimitStop(DrainStubs):
         self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
 
 class DrainCase(Patched):
-    def test_reader_reports_longer_than_a_brief_reach_the_builder_whole_through_one_saved_file_and_a_retry_gives_the_same(self):
-        audit = issue(1, "Read with the audit skill.", title="Audit the repo")
-        reports = [f"file{i}.py: finding {i} " + "x" * 2000 for i in range(6)]
-        io = FakeIo([audit], builds={1: [{"done": True, "summary": "Run output: ok"}]})
-        io.repo, io.read_waves, notes = Path("/r/repo"), lambda wt, keep: (reports, []), []
-        io.build = lambda i, wt, note: notes.append(note) or {"done": True, "summary": "Run output: ok"}
-        st = state()
-        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
-            drain_story.work_story(io, audit, st, mock.Mock())
-            saved = Path(home) / "audits" / "repo" / "runs" / "story-1-reports.md"
-            self.assertEqual("\n\n".join(reports), saved.read_text())
-            self.assertIn(f"6 reader reports", notes[0])
-            self.assertIn(str(saved), notes[0])
-            self.assertIn(str(saved), io.comments[0][1])
-            self.assertNotIn("finding 5", notes[0])
-            io.read_waves, io.on_main = lambda wt, keep: ([], []), set()  # a retry reads nothing and keeps the first brief
-            drain_story.work_story(io, audit, st, mock.Mock())
-            self.assertEqual(notes[0], notes[1])
-            key = "sk-" + "a1B2c3D4" * 5  # a finding that quotes a key is kept as its file and the reports, with no part of the key
-            drain_story.keep_findings(f"Found: a.py:3 holds {key} in code\nFound: b.py:4 plain bug\nUnread: none", "o/r", 5, saved)
-            rows = (Path(home) / "found.jsonl").read_text()
-            self.assertNotIn(key[:10], rows)
-            self.assertIn("in a.py quotes a secret", rows)
-            self.assertIn("story-1-reports.md", rows)
-            self.assertIn("b.py:4 plain bug", rows)
-
     def test_a_checkout_edited_after_the_start_lands_nothing_and_the_run_builds_on(self):  # #2094
         io = FakeIo([issue(1)])
         io.blocker = "the installed checkout is edited (a.py) and cannot take a landing"
