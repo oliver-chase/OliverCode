@@ -82,10 +82,3 @@ flowchart LR
 ## Saved state
 
 The module `saved_state.py` in the basics layer holds the registry of saved files (`FILES`), and the calls `read`, `write` and `append`, built on the lock and the temp-file write in `failure_log`. A name not in `FILES` is refused.
-
-This table is partial: it names three of the 63 rows of `saved_state.FILES` in `scripts/lib/saved_state.py`, the full list, with each file's form, writer, version, limit and whether it loses work.
-
-| File | Form | Writers | Readers | Limit | Loses work |
-|---|---|---|---|---|---|
-| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `AUDIT-FINDINGS-DATE.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file); `findings.start` sets a finished audit's record aside under its date; `run_lock.py` writes `runs/`, one lock record for each repo's drain, and no audit writes it | `findings`, `audit` (`run`), `audit_ledger`, `done_check` | dated records kept, the epic is measured from them; `runs/` 30 days | Yes |
-| `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days | No |
