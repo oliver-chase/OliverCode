@@ -23,9 +23,9 @@ HOOK_ROWS = [
        ["land it on main", "discard it", "olivercode wip", "ALLOW_BRANCH_PUSH=1"]) for ref in ("refs/heads/wip-x", "refs/heads/story-1")],
     ([("m.txt", "m\n")], MAIN + ONES, {"ALLOW_BRANCH_PUSH": None}, None, ["!not the default branch"]),
     ([("m.txt", "m\n")], f"(delete) {Z} refs/heads/wip-x {{sha}}", {"ALLOW_BRANCH_PUSH": None}, 0, []),
-    # A remote commit this clone lacks is still scanned, and is not called a force push.
+    # A remote commit this clone lacks is a rewrite that ALLOW_FORCE_PUSH=1 lets through, and gate 2 still scans it.
     ([("s.txt", f"tok={TOKEN}\n")], MAIN + ONES, {"ALLOW_FORCE_PUSH": "1"}, 1, ["potential secret leak", "s.txt:1"]),
-    ([("ok.txt", "fine\n")], MAIN + ONES, {}, 0, ["Gate 2 passed", "!force-pushed", "!ALLOW_FORCE_PUSH"]),
+    ([("ok.txt", "fine\n")], MAIN + ONES, {}, 1, ["force-pushed", "ALLOW_FORCE_PUSH"]),
     # A secret in a commit message blocks and names the pattern, and a byte that is not UTF-8 ahead of a secret in a patch does not hide it.
     ([(f"tok {TOKEN} (#1)", None)], MAIN + "{base}", {}, 1, ["commit message that matches secret pattern", "gh[pousr]_", "!" + TOKEN]),
     ([("latin.bin", b"caf\xe9 tok=" + TOKEN.encode() + b"\n")], MAIN + "{base}", {}, 1, ["latin.bin:1"]),
