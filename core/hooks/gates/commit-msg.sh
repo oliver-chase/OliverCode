@@ -115,7 +115,7 @@ VOICE_BREAKS=""
 if [ -f "$(git rev-parse --show-toplevel)/docs/VOICE.md" ]; then
 VOICE_BREAKS="$(printf '%s\n' "$MESSAGE" | grep -nE '^[[:space:]]*[-*][[:space:]]+.*[^.]\.$' || true)"
 # The contrast pattern lives once, in the audit skill's fleet_check.py, which the framework's own checkout holds: a repo that cannot reach it skips this half.
-FLEET_DIR="${OLIVERCODE_ROOT:-$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)}/skills/audit/scripts"
+FLEET_DIR="$(resolve_oc_root)/skills/audit/scripts"
 if [ -f "$FLEET_DIR/fleet_check.py" ] && command -v python3 >/dev/null 2>&1; then
   VOICE_BREAKS="$VOICE_BREAKS$(printf '%s\n' "$MESSAGE" | python3 -c '
 import re, sys
@@ -185,7 +185,7 @@ elif [ -r "$CONFIG_FILE" ]; then
       echo "[commit-msg] WARNING: gh is not installed, so story numbers were not checked against GitHub."
       break
     fi
-    if reply="$("${LAUNCHER:-olivercode}" gh-limit run -- gh api "repos/$repo/issues/$num" --jq .number 2>&1 >/dev/null)"; then
+    if reply="$(gh_limited api "repos/$repo/issues/$num" --jq .number 2>&1 >/dev/null)"; then
       echo "$key" >> "$CACHE_FILE"
     elif printf '%s' "$reply" | grep -Eq '404|Not Found'; then
       MISSING="$MISSING $key"

@@ -251,6 +251,12 @@ class TestStoryExists(CommitMsgCase):
         code, out = self.verdict("Add a feature (#98)", FAKE_GH_DOWN="1", **self.env)
         self.assertEqual(0, code)
         self.assertIn("WARNING", out)
+        # with no launcher on the machine the check still runs and does not blame the network
+        (self.repo / "fakebin" / "olivercode").unlink()
+        for message, code in (("Add a feature (#99)", 1), ("Add a feature (#12)", 0)):
+            got, out = self.verdict(message, **{**self.env, "HOME": str(self.repo / "nohome")})
+            self.assertEqual(code, got, out)
+            self.assertNotIn("could not be reached", out)
 
     def test_a_config_the_hook_cannot_check_against_passes_and_says_why(self):
         git(self.repo, "remote", "add", "origin", "git@github.com:second-person/MyCode.git")
