@@ -222,6 +222,15 @@ class ReadCommand(RunBase):
         self.assertEqual(("unproven", None), (row["verdict"]["status"], row["priority"]))
         self.assertIn("tests/test_a.py::test_keep", row["verdict"]["blocker"])
 
+    def test_a_restart_after_the_read_step_starts_no_reader_and_the_files_changed_since_are_listed_for_the_next_audit(self):
+        self.ledger()  # the map, outcome and read steps ran, and a.py and b.py changed since
+        for everything in (False, True):
+            _, led, left = audit.run(self.target, "s1", everything=everything)
+            self.assertEqual(({}, [], [], ["map", "outcome", "read", "verify"]), (left, self.prompts, self.emptied, led["steps"]))
+        with mock.patch.object(findings, "_architecture", lambda *a: ""):
+            text, unread = findings.report_full(led, "s1", str(self.target))
+        self.assertEqual(([], True), (unread, "Changed since the read, listed for the next audit: a.py, b.py." in text))
+
 
 class KeepsWhatItFinds(RunBase):
     def setUp(self):

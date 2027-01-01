@@ -470,10 +470,11 @@ def run(target, session, story=None, route="whole", stop=lambda: "", everything=
             if led and "report" not in led["steps"] and led["coordinator"] != session:
                 raise Refused(f"{path} is held by session {led['coordinator']!r}, not {session!r}. Fix: run it from that session, or finish that audit first")
             fresh = not led or "report" in led["steps"]
-            emptied = everything and (fresh or not led.get("everything"))
+            read_done = not fresh and "read" in led["steps"]  # a record that holds the read step reads no file again
+            emptied = everything and not read_done and (fresh or not led.get("everything"))
             if emptied:
                 audit_ledger.write_ledger(target, {})
-            batches = [files for files, _ in audit_ledger.batches(target, READ_LINES)]
+            batches = [] if read_done else [files for files, _ in audit_ledger.batches(target, READ_LINES)]
             if fresh:
                 led = findings.start(str(path), str(target), session, [f"b{i}" for i in range(1, len(batches) + 1)] or ["b1"], route)
             if emptied:
@@ -487,7 +488,7 @@ def run(target, session, story=None, route="whole", stop=lambda: "", everything=
             if not audit_ledger.pending(target) and _due_step(led) == "read":
                 findings._record_step(led, session, "read")
                 findings.save(path, led)
-        if not audit_ledger.pending(target):
+        if "read" in led["steps"]:
             verify(target, path, session, story, stop)
             if findings.load(path)["route"] == "whole":
                 _whole(target, path, session, story, stop)

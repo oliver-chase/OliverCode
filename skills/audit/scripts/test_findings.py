@@ -1001,6 +1001,16 @@ class Pipeline(Base):
         self.assertEqual("- map: looked at the map's files; found a stale row\n- outcome: looked at the live figure; found nothing",
                          findings._judged_text({"judged": judged}))
 
+    def test_the_read_step_is_refused_while_a_file_is_pending_and_recorded_once_none_is(self):
+        self.led["steps"] = ["map", "outcome"]
+        record = lambda: findings._record_step(self.led, "lead", "read")
+        with mock.patch.object(findings.audit_ledger, "pending", lambda repo: ["a.py", "b.py"]):
+            with self.assertRaisesRegex(findings.Refused, "a.py, b.py"):
+                record()
+        with mock.patch.object(findings.audit_ledger, "pending", lambda repo: []):
+            record()
+        self.assertEqual(self.led["steps"], ["map", "outcome", "read"])
+
     def set_steps(self, *steps):
         self.led["steps"] = list(steps)
         findings.save(self.path, self.led)
@@ -1152,7 +1162,7 @@ class Pipeline(Base):
                   "wrong": [{"screen": "/", "control": "Save", "what": "line `Save button downloads a file`, effect change"}]}
         led.update(route="screens", steps=["screens", "file"], screens=record)
         findings.save(self.path, led)
-        with mock.patch.object(audit_ledger, "pending", return_value=["a.md"]):  # a file no reader marked: the screens route still closes, a full audit does not
+        with mock.patch.object(audit_ledger, "pending", return_value=["a.md"]):  # a file changed after the screens route's read: the route closes and names it
             code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
             self.assertEqual(code, 0, out)
             for part in ("steps: screens ok, file ok, report ok", "## Screens", "| / | `Save` | line `Save button downloads a file`, effect change |",
@@ -1160,9 +1170,10 @@ class Pipeline(Base):
                 self.assertIn(part, out)
             led.update(route="whole", steps=list(audit.route_steps("whole")))
             findings.save(self.path, led)
-            self.assertEqual(self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))[0], 1)
+            code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
+            self.assertEqual((code, "Changed since the read, listed for the next audit: a.md." in out), (0, True), out)
 
-    def test_report_names_each_finding_unread_file_and_large_test_area_and_final_drops_the_ledger(self):
+    def test_report_names_each_finding_changed_file_and_large_test_area_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         self.led["findings"][0]["defect"] = "a | b\nc"
         findings.file_issue(self.led, "lead", "F1", 900)
@@ -1180,13 +1191,13 @@ class Pipeline(Base):
             self.assertIn("Architecture section lacks Measure", out)
             (self.target / "docs" / "SYSTEM-MAP.md").write_text(architecture_text(Today="the read today"))
             code, out = self.run_cli(*full, run=fake_run([], issues, big))
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 0, out)
             self.assertIn("| #900 | P1 | XS | Open | skills/a.md:1 | a \\| b c |", out)
             self.assertIn("Dropped: a rewrite answers it", out)
-            self.assertIn("2 files (5 lines) not read, so the audit stays open: x.md, y.py", out)
+            self.assertIn("Changed since the read, listed for the next audit: x.md, y.py.", out)
             self.assertIn("- tests/test_big.py: 400 lines, 90 repeated", out)
             self.assertIn("the read today", out)
-            self.assertNotIn("report: complete.", out)
+            self.assertIn("report: complete.", out)
             self.assertTrue(Path(self.path).exists())
             crashed = lambda args, line: (1, "", "Traceback") if "cut_measure.py" in line else None
             self.assertEqual(1, self.run_cli(*full, run=fake_run([], issues, crashed))[0])

@@ -251,6 +251,8 @@ def _record_step(led, session, step, record=None):
     due_step = next((s for s in audit.route_steps(led.get("route", "whole"), done) if s not in done), None)
     if step != due_step:
         raise Refused(f"step {step!r} is out of order. Fix: run {due_step or 'nothing more, every step ran'} first")
+    if step == "read" and (left := audit_ledger.pending(led["target"])):
+        raise Refused(f"step 'read' is refused while {len(left)} file(s) are pending: {', '.join(left[:5])}. Fix: run audit.py run TARGET --session S until none is pending, then record the step")
     if step == "verify":
         _judged(led, "the verify step judges each one: run audit.py run TARGET --session S")
     if step == "cut":
@@ -736,7 +738,9 @@ def report_full(led, session, target, unattended=False):
         state = {x["number"]: "Open" if x["state"] != "CLOSED"
                  else "Closed, not planned" if x["stateReason"] == "NOT_PLANNED" else "Done" for x in issues}
     open_rows = [f for f in led["findings"] if not f["issue"] and f["verdict"]["status"] != "rejected"]
-    unread, lines = _unread_files(target) if led.get("route") not in ("cut", "screens") else ([], 0)
+    pending, lines = _unread_files(target) if led.get("route") not in ("cut", "screens") else ([], 0)
+    read_done = "read" in led.get("steps", [])  # a file pending after the read step changed since it, so the next audit lists it and this one does not count it
+    unread, changed = ([], pending) if read_done else (pending, [])
     large = _large_tests(target)
     removed = _removed_and_cut(led)
     kept = sum(f["verdict"]["status"] != "rejected" for f in led["findings"])
@@ -750,9 +754,10 @@ def report_full(led, session, target, unattended=False):
         ("Removed and cut", _cut_text(led, removed)),
         ("Map and outcome", _judged_text(led)),
         *([("Screens", _screens_text(led["screens"]))] if "screens" in led else []),
-        ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
-                   "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
-                   if unread else "None, every file was read."),
+        ("Unread", (f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
+                    "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
+                    if unread else "None, every file was read.")
+                   + (f" Changed since the read, listed for the next audit: {', '.join(changed)}." if changed else "")),
         ("Architecture", _architecture(target, unattended) if led.get("route", "whole") == "whole"
          else "Skipped: only the whole-target route judges the architecture."),
         ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
