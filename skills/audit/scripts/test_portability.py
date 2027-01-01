@@ -596,6 +596,9 @@ class NeedsOliverCodeTest(unittest.TestCase):
         out = staged(root)[1]
         self.assertNotIn("pack/b.py", out)
         self.assertIn("pack/c.sh", out)
+        subprocess.run(["git", "-C", str(root), "commit", "-qam", "code"], check=True, capture_output=True, env=ENV)
+        rows = portability.repo_needs(root)[0]  # the whole repo: the marked folder and the accepted file print nothing
+        self.assertEqual([("needs-olivercode", "pack/c.sh")], [(k, w) for k, w, _ in rows])
 
     def test_the_row_is_read_from_head_and_from_the_index_only_for_a_first_commit(self):
         root = repo({"README.md": "x\n"})
@@ -632,6 +635,10 @@ class NeedsOliverCodeTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(root), "mv", "old.py", "new.py"], check=True, capture_output=True, env=ENV)
         self.assertEqual(0, staged(root)[0])
         subprocess.run(["git", "-C", str(root), "commit", "-qm", "move"], check=True, capture_output=True, env=ENV)
+        self.assertEqual([("runs-olivercode", "new.py")], [(k, w) for k, w, _ in portability.repo_needs(root)[0]])
+        (root / "README.md").write_text("Sharing: personal - mine\n")  # a personal repo counts the row too
+        subprocess.run(["git", "-C", str(root), "commit", "-qam", "personal"], check=True, capture_output=True, env=ENV)
+        self.assertEqual(1, run_main(root)[0])
         change(root, {"copy.py": need})
         self.assertIn("runs-olivercode", staged(root)[1])
         # A merge brings the need in from the other parent, which holds it too.
@@ -648,5 +655,7 @@ class NeedsOliverCodeTest(unittest.TestCase):
         root = repo({"README.md": "x\n"})
         change(root, {".githooks/pre-commit": "#!/bin/sh\nolivercode where\n", "scripts/smoke_runner.py": "from lib import cli\nimport os\nos.environ['OLIVERCODE_HOME']\n"})
         self.assertEqual(0, staged(root)[0])
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "managed"], check=True, capture_output=True, env=ENV)
+        self.assertEqual(([], []), portability.repo_needs(root))
         change(root, {"scripts/olivercode": "", "x.sh": "olivercode where\n"})
         self.assertEqual(0, staged(root)[0])

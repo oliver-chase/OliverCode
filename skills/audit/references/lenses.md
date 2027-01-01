@@ -21,6 +21,7 @@ The target runs on a clean machine with no owner paths, no other repo and no own
 - Build the owner's identifiers from the target's own evidence: the git remote owner and authors (`git log --format='%an %ae' | sort -u`), names and IDs in config, data and example files, brand colors and fonts, and the product or niche the examples assume. Grep every shipped file for each. A hit outside an example file is a finding, and so is a default that is one owner's choice, such as a niche, color or store name
 - Every example value is an obvious placeholder, such as `my-shop`, `123` or `#000000`. A real-looking name, ID or color named once as "such as" is the leak a name list never catches
 - Copy the target alone into an empty folder and run its main entry. A missing file or unset key is a finding
+- `portability.py` prints a `needs-olivercode` or `runs-olivercode` row for code that needs OliverCode, in a personal repo too. Its repair keeps the behavior: product code gets a copy the repo owns, or a rewrite where a copy cannot work; an extension is marked `runs-olivercode`, moves to the places `docs/REFERENCE.md` lists or to an `olivercode` command, and keeps a part no place covers under its own accepted row. Prove it with one command whose result is the same before and after, the second run with no OliverCode on the computer; code whose result cannot be shown, such as a live account, stays as it is and the story says what the owner must check
 
 ## 3. Accuracy
 

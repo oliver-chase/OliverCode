@@ -31,19 +31,20 @@ git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folder
     org-name         a company name its org or brand config holds (company_name, company.name,
                      company.aliases) or the owner's settings list; --staged flags only added lines
     note             no company name is known, so the org-name check had nothing to look for
-Code kinds, in script files and files with a shebang, comments and docstrings left out (--staged only; a commit is refused when
-it adds more of a need than HEAD holds in the files it changes; an OliverCode checkout and the files OliverCode manages are skipped):
+Code kinds, in script files and files with a shebang, comments and docstrings left out (the whole-repo run prints one row for each
+file and kind; --staged refuses a commit that adds more of a need than HEAD holds in the files it changes; an OliverCode checkout
+and the files OliverCode manages are skipped):
     needs-olivercode a `lib` import the repo does not track and OliverCode has, or in a file that names OliverCode; `~/.olivercode`;
                      an `OLIVERCODE_` variable. `Accepted: needs-olivercode FILE - reason` keeps one file
     runs-olivercode  a run of the `olivercode` command. `Accepted: runs-olivercode PATH - reason` marks an extension, a PATH that
                      ends in / covers its folder; .githooks/pre-commit.local is always allowed
-Both rows are read from HEAD, or from the index when the repo has no commit. A file that does not parse prints `not-checked:`.
+Both rows are read from HEAD, or from the index when the repo has no commit; a repo recorded as personal counts them too. A file that does not parse prints `not-checked:`.
 `metadata:` with `portable: "false"` in a SKILL.md's frontmatter opts that skill out of the skill rows. An `Accepted: <kind>
 <file> - <reason>` row in docs/AUDIT-ACCEPTED.md of the repo that holds the skill, the file path from that repo's root,
 drops a skill row.
 `--staged` is the commit hook's run. It reads accepted rows from HEAD, and its opt-out counts when HEAD holds the line too, when HEAD does
 not hold the skill, or when the commit's only change to the skill adds the line.
-The first line is `sharing:` with the recorded choice, or the line to add; under `Sharing: personal - reason` only a secret-file or history-secret row counts. The current-file rows print before the history search, which `history-search: running` announces and the history-secret row follows. A `signals:` line lists personal-account terms in the docs, which help decide whether the repo should be
+The first line is `sharing:` with the recorded choice, or the line to add; under `Sharing: personal - reason` only a secret-file, history-secret, needs-olivercode or runs-olivercode row counts. The current-file rows print before the history search, which `history-search: running` announces and the history-secret row follows. A `signals:` line lists personal-account terms in the docs, which help decide whether the repo should be
 shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -m unittest test_portability
 """
 
@@ -68,7 +69,7 @@ SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
 # "personal" counts only with its reason after a dash or colon.
 VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S)).*", re.I | re.M)
-PERSONAL_BLOCKERS = {"secret-file", "history-secret"}
+PERSONAL_BLOCKERS = {"secret-file", "history-secret", "needs-olivercode", "runs-olivercode"}
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost", re.I)
 IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", re.I)  # an image or font file name is an asset, not an address
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
@@ -159,8 +160,8 @@ def identifiers(repo):
     return sorted(ok), len(found - ok)
 
 
-def scan(repo, early=None):
-    """(rows, signals). `early` gets the current-file rows before the slow history search starts."""
+def scan(repo, early=None, unchecked=None):
+    """(rows, signals). `early` gets the current-file rows before the slow history search starts; `unchecked` collects the files that are not code."""
     files = tracked(repo)
     rows, texts = [], {f: read(repo, f) for f in files}
     for f in files:
@@ -183,6 +184,10 @@ def scan(repo, early=None):
         hits = sum(1 for needle in needles if needle in lowered)
         if hits:
             rows.append(("owner-identity", f, f"holds {hits} owner identifier"))
+    need_rows, not_code = repo_needs(repo)
+    rows += need_rows
+    if unchecked is not None:
+        unchecked += not_code
     names = {Path(f).name for f in files}
     if not any(n.startswith(("LICENSE", "COPYING")) for n in names):
         rows.append(("missing", "LICENSE", "no license"))
@@ -512,26 +517,52 @@ def managed_paths():
     return {*repo_gates.MANAGED_PATHS, repo_gates.RUNNER, *(f["target"] for f in manifest["templatedFiles"])}
 
 
-def staged_needs(repo):
-    """([row], [file that could not be read as code]) for each need the commit adds: more of it in the index than in HEAD (and in
-    a merge's other parent) over the files the commit changes. An extension, a kept file and a managed file add none."""
-    if (repo / "scripts" / "olivercode").exists():
-        return [], []
+def need_finder(repo):
+    """(found, HEAD commit or '', tracked files) of a repo. `found(ref, rel)` is what a file holds that no accepted row covers, None when
+    it is not parseable code."""
     head = git(repo, "rev-parse", "-q", "--verify", "HEAD").strip()
-    bases = ["HEAD"] * bool(head) + ["MERGE_HEAD"] * bool(git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").strip())
     kept = [(k, w.strip('"')) for k, w in ACCEPTED.findall(git(repo, "show", f"HEAD:{ACCEPTED_FILE}" if head else f":{ACCEPTED_FILE}"))]
     held = git(repo, "ls-files", "-z").split("\0")
     mine = {m.group(1) for f in held if (m := re.search(r"(?:^|/)lib/([^/]+?)(?:\.py)?(?:/.*)?$", f))}
     oc_lib = {p.stem for p in (OC_ROOT / "scripts" / "lib").iterdir()}
     managed = managed_paths()
-    changed = [c for c in git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if c]
 
     def found(ref, rel):
         got = needs_olivercode(rel, git(repo, "show", f"{ref}:{rel}"), mine, oc_lib)
         covered = lambda kind: rel in managed or (kind == RUNS and (rel == LOCAL_HOOK or any(
             k == RUNS and (w == rel or w.endswith("/") and rel.startswith(w)) for k, w in kept))) or (kind, rel) in kept
         return None if got is None else [g for g in got if not covered(g[1])]
+    return found, head, held
 
+
+def repo_needs(repo):
+    """([(kind, file, detail)], [file that could not be read as code]): one row per file and kind for the need in the whole repo as
+    HEAD holds it (the index before a first commit), less what an accepted row, an extension or a managed file covers."""
+    repo = Path(repo)
+    if (repo / "scripts" / "olivercode").exists():
+        return [], []
+    found, head, held = need_finder(repo)
+    rows, unchecked = [], []
+    # shortcut: a file with a suffix that is no script suffix is skipped unread, so a shebang there is missed; read every file if that matters
+    for rel in sorted(f for f in held if f and (not Path(f).suffix or Path(f).suffix in SCRIPT_SUFFIXES)):
+        got = found("HEAD" if head else "", rel)
+        if got is None:
+            unchecked.append(rel)
+        for kind in (NEEDS, RUNS):
+            keys = sorted({k for _, kd, k in got or [] if kd == kind})
+            if keys:
+                rows.append((kind, rel, FIX[kind].format(", ".join(keys))))
+    return rows, unchecked
+
+
+def staged_needs(repo):
+    """([row], [file that could not be read as code]) for each need the commit adds: more of it in the index than in HEAD (and in
+    a merge's other parent) over the files the commit changes. An extension, a kept file and a managed file add none."""
+    if (repo / "scripts" / "olivercode").exists():
+        return [], []
+    found, head, _ = need_finder(repo)
+    bases = ["HEAD"] * bool(head) + ["MERGE_HEAD"] * bool(git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").strip())
+    changed = [c for c in git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if c]
     now, before, unchecked = {}, collections.Counter(), []
     for rel in changed:
         got = found("", rel)
@@ -569,7 +600,7 @@ def main(argv):
         shown = len(current)
         print("history-search: running", flush=True)
 
-    rows, signals = ([], {}) if skills_only else scan(target, early)
+    rows, signals = ([], {}) if skills_only else scan(target, early, unchecked)
     if staged:
         root = repo_root(target) or target.resolve()
         skill_rows, opted = staged_scan(root, sys.stdin.read().splitlines())

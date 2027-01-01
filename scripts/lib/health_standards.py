@@ -339,7 +339,27 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
             why = cli.gap_line(f"{', '.join(bare)} launches Chromium with a profile folder and no mock keychain flag, so macOS may raise a keychain dialog",
                                f"add {standard.KEYCHAIN_FLAGS} to the launch")
             gaps.append(Gap("browser-keychain", why, "", tuple(bare), warn=True))
+    if gap := _needs_gap(repo, oc_root):
+        gaps.append(gap)
     return gaps
+
+
+def _needs_gap(repo: Path, oc_root: Path) -> Gap | None:
+    """A warning naming how many files of the repo need OliverCode, or say the scan did not run. It changes nothing: the audit files the repair."""
+    scripts = str(oc_root / "skills" / "audit" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        import portability
+        rows, _ = portability.repo_needs(repo)
+    except (ImportError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return Gap("needs-olivercode", f"the scan for code that needs OliverCode was not checked: {error}", "", (), warn=True)
+    finally:
+        sys.path.remove(scripts)
+    if not rows:
+        return None
+    files = sorted({rel for _, rel, _ in rows})
+    why = f"{len(files)} file(s) need OliverCode to run, and the repo works for no one without it"
+    return Gap("needs-olivercode", why, f"ask for an audit of {repo.name}: it files one story that repairs them and proves the same result before and after", tuple(files), warn=True)
 
 
 def _read_github(stop: dict, requirement: str, read) -> Gap | None:

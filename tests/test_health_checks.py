@@ -445,6 +445,18 @@ class SourceRepoTemplates(HealthBase):
         (repo / "shot.sh").write_text("chrome --user-data-dir=/tmp/p\n")
         with mock.patch.object(health_standards.sys, "platform", "linux"):
             self.assertEqual([], keychain())
+        need = scratch_repo(self.root / "pack", files={"pack/a.py": "from lib import local_config\n", "pack/b.py": "from lib import cli\n"})
+        needs = lambda: [g for g in health_standards.file_gaps(need, REPO_ROOT) if g.requirement == "needs-olivercode"]
+        (gap,) = needs()  # a warning, which the daily repair never acts on
+        self.assertTrue(gap.warn)
+        self.assertEqual(("pack/a.py", "pack/b.py"), gap.paths)
+        self.assertIn("2 file(s)", gap.why)
+        self.assertEqual("from lib import local_config\n", (need / "pack/a.py").read_text())
+        (need / "docs").mkdir()
+        (need / "docs/AUDIT-ACCEPTED.md").write_text("Accepted: needs-olivercode pack/a.py - kept\nAccepted: needs-olivercode pack/b.py - kept\n")
+        git(need, "add", "-A")
+        git(need, "commit", "-qm", "accept")
+        self.assertEqual([], needs())
 
 
 def _failing():

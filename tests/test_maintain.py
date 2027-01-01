@@ -946,7 +946,9 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual("standards, newer\n", (self.mine / "QUALITY_BASELINE.md").read_text())
         self.assertEqual("print('docs')\n", (self.mine / "scripts" / "docs_check.py").read_text())
         self.assertEqual("A  notes.txt\n", git(self.mine, "status", "--porcelain").stdout)
-        self.assertEqual({"validation"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
+        # the scratch OliverCode holds no scanner, so its warning is the scan not run, which repairs nothing
+        gaps = [g for g in health_standards.file_gaps(self.mine, self.oc) if g.requirement != "needs-olivercode"]
+        self.assertEqual({"validation"}, {gap.requirement for gap in gaps})
         self.assertIn("citing #42", text)
 
     def test_a_refused_commit_puts_the_files_back_and_says_why(self):
