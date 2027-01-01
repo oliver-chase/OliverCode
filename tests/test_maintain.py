@@ -453,7 +453,7 @@ class TestBranches(Base):
             self.assertIn("2 merged local branch", maintain.check_branches(self.cfg, False)[0].text)  # old is merged into the engine branch
         git(repo, "branch", "engine", "old")  # the default branch is merged and not checked out, so it stays
         with mock.patch.object(placement, "_default_ref", return_value="origin/engine"), \
-                mock.patch.object(maintain.agent_loop, "default_branch", return_value="engine"):
+                mock.patch("lib.gitfiles.default_branch", return_value="engine"):
             maintain.check_branches(self.cfg, True)
         self.assertIn("engine", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 

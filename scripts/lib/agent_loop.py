@@ -23,8 +23,8 @@ from zoneinfo import ZoneInfo
 from lib import failure_log, gitfiles, limits, local_config, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
 from lib.usage_sessions import json_objects  # noqa: F401 -- the one JSON line reader, re-exported for cmd_status and report_days
 from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # noqa: F401 -- re-exported: the loop's callers read the run log through it
-from lib.gitfiles import default_branch, is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
-from lib.limits import LIMITS, ceiling, is_fixed, limit, limit_note, pin_of  # noqa: F401 -- limit_note is read through this module
+from lib.gitfiles import is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
+from lib.limits import ceiling, is_fixed, limit, pin_of
 from lib.local_config import OC_ROOT, setting  # noqa: F401 -- setting is read through this module
 from lib.policy import validation_command
 from lib.validate_gates import PROGRESS
@@ -160,7 +160,7 @@ def _tune(calm, say=print):
         drop = False  # another process stepped down for this overload
     if drop:
         state["stepped"] = stamp
-    for name in LIMITS:
+    for name in limits.LIMITS:
         if is_fixed(name):
             continue
         level, reason = limit(name), (state.get(name) or {}).get("why", "")
@@ -534,7 +534,7 @@ def tree_state(cwd: str | Path) -> tuple[str, str] | None:
 def branch_diff(cwd: str | Path, cut: bool = True, since: str = "") -> str:
     """The story's whole diff against origin's default branch, or only what came after the commit `since`, cut at DIFF_LIMIT characters with a
     marker that names the files it cut unless `cut` is False, or '' when git cannot give it."""
-    span = f"{since}..HEAD" if since else f"origin/{default_branch(cwd)}...HEAD"
+    span = f"{since}..HEAD" if since else f"origin/{gitfiles.default_branch(cwd)}...HEAD"
     ran = gitfiles.run(cwd, "diff", span)
     if ran.returncode != 0:
         return ""
@@ -599,7 +599,7 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
 def default_branch_config(cwd: str, key: str):
     """The value of `key` in docs/backlog-config.json as the default branch holds it, so a builder's own branch cannot change it, else None.
     A repo that keeps the file out of git has it only in the main checkout, which is read then, and never the worktree's copy."""
-    shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    shown = gitfiles.run(cwd, "show", f"origin/{gitfiles.default_branch(cwd)}:docs/backlog-config.json")
     text = shown.stdout if shown.returncode == 0 else None
     if text is None and gitfiles.run(cwd, "check-ignore", "-q", "docs/backlog-config.json").returncode == 0:
         main = local_config.main_checkout_config(cwd)
@@ -668,7 +668,7 @@ def changes_risky(cwd: str | Path) -> bool:
     """True when the branch's commits change a risky path, or git cannot say. A folder with no git has nothing to land."""
     if not (Path(cwd) / ".git").exists():
         return False
-    ran = gitfiles.run(cwd, "diff", "--no-renames", "--name-only", "-z", f"origin/{default_branch(cwd)}...HEAD")
+    ran = gitfiles.run(cwd, "diff", "--no-renames", "--name-only", "-z", f"origin/{gitfiles.default_branch(cwd)}...HEAD")
     return ran.returncode != 0 or bool(risky_paths(ran.stdout.split("\0")))
 
 
@@ -1217,7 +1217,7 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
         return {"done": False, "refused": refused, "reason": refused, **so_far}
     # the reader has no git, and a quoted sweep row lives in a commit message
     messages = gitfiles.out(cwd, "log", "--format=%B",
-                            f"origin/{default_branch(cwd)}..HEAD").strip()
+                            f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip()
     # a held commit a rebase replaced is no longer in HEAD's history, so the read is a whole one
     held = held_at and gitfiles.run(cwd, "merge-base", "--is-ancestor", held_at, "HEAD").returncode == 0
     again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held else {}
@@ -1301,7 +1301,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     stronger = False  # whether the one round a model up after a repeated validation failure was started
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
-                 and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
+                 and gitfiles.out(cwd, "rev-list", "--count", f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip() in ("", "0"))
     while True:  # a failure that changed earns another fix session on the same worktree
         if stop and stop.is_set():
             return halted(n, tokens, summary)
@@ -1344,7 +1344,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if gitfiles.run(cwd, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:  # the files are not the branch's commit, and a gate that refused the merge refuses it again
             return {"done": False, "stuck": True, "reason": f"The builder ended its round with a merge that is not committed, so nothing is validated. Its report: {summary.strip()[:2000] or 'none'}",
                     "rounds": n, "tokens": tokens, "summary": summary}
-        ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
+        ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
         if idle and not gitfiles.changed_paths(cwd) and ahead == "0":
             return {"done": False, "stuck": True, "no_commit": True, "reason": f"The builder finished with no commit on the branch and changed no file, so nothing is validated. Its reason: {summary.strip()[:2000] or 'none'}",
@@ -1371,7 +1371,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if passed and ahead.isdigit() and int(ahead) < commits and int(ahead) > made:  # a planned commit is left: the next one starts fresh and no reader runs yet
             made = int(ahead)
             tell(f"Round {n}: commit {made} of {commits} planned passed. The next starts a fresh session.")
-            log = gitfiles.out(cwd, "log", "--oneline", f"origin/{default_branch(cwd)}..HEAD").strip()
+            log = gitfiles.out(cwd, "log", "--oneline", f"origin/{gitfiles.default_branch(cwd)}..HEAD").strip()
             prompt, claude_session = f"{prompt}\n\nThe commits so far:\n{log}\n\nBuild the next planned commit only.", ""
             continue
         if passed:

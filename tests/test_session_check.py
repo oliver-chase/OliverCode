@@ -211,7 +211,7 @@ class TestSessionCheck(RepoCase):
         self.assertNotIn("takes no commit", text)  # a repo outside the fleet may commit on its main checkout
         with mock.patch.object(session, "checkout_notes", return_value=[]), \
                 mock.patch.object(session.main_checkout, "is_main_checkout", return_value=True), \
-                mock.patch.object(session.agent_loop, "default_branch", return_value="develop"):
+                mock.patch.object(session.gitfiles, "default_branch", return_value="develop"):
             text = " ".join(session.notes(self.repo, self.claude))
         self.assertIn("takes no commit", text)
         self.assertIn("WORKTREE origin/develop", text)

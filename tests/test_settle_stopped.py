@@ -489,7 +489,7 @@ class TestGoalCheck(SettleStoppedCase):
     def setUp(self):
         super().setUp()
         mock.patch.object(settle_stopped, "landed_subjects", return_value=["Fix the P1 crash (#5)"]).start()
-        mock.patch.object(agent_loop, "default_branch", return_value="main").start()
+        mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main").start()
         self.git = mock.patch.object(settle_stopped, "gitfiles").start()
         self.git.run.return_value = subprocess.CompletedProcess([], 0, "", "")
         self.repo = {"name": "r", "slug": "o/r", "path": "/x/r"}

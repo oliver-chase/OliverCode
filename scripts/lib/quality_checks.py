@@ -6,7 +6,7 @@ import re
 from fnmatch import fnmatch
 from pathlib import Path
 
-# a git read of main; the branch comes from agent_loop.default_branch, never a literal
+# a git read of main; the branch comes from gitfiles.default_branch, never a literal
 GIT_READ_OF_MAIN = re.compile(
     r"(gitfiles\.run|subprocess\.run|_git)\(.*(origin/main|\"main\"|'main')")
 

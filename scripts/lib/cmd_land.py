@@ -243,7 +243,7 @@ def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[
     main = land_steps.main_checkout(wt)
     if main and main != wt and land_steps.link_venv(main, wt):
         log.write(f"linked the dependency folders of {main} into {wt}\n")
-    base = agent_loop.default_branch(wt)
+    base = gitfiles.default_branch(wt)
     if body is None:
         log.write(f"Refused: story #{story} could not be read over REST, so its Files area is "
                   "unknown and nothing landed.\n")
@@ -364,8 +364,8 @@ def cleanup(wt: Path) -> list[str]:
     Nothing is removed while the worktree has uncommitted changes or a commit that is not on origin/main, and main is never touched."""
     branch = gitfiles.run(wt, "branch", "--show-current").stdout.strip()
     main = land_steps.main_checkout(wt)
-    if main is None or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{agent_loop.default_branch(wt)}").returncode != 0:
-        return [f"Kept {wt}: it has commits that are not on origin/{agent_loop.default_branch(wt)}."]
+    if main is None or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{gitfiles.default_branch(wt)}").returncode != 0:
+        return [f"Kept {wt}: it has commits that are not on origin/{gitfiles.default_branch(wt)}."]
     if gitfiles.run(wt, "status", "--porcelain").stdout.strip():
         return [f"Kept {wt}: it has uncommitted changes."]
     lines = [placement.remove_checkout(wt)]
@@ -464,7 +464,7 @@ def command_land(argv: list[str]) -> int:
         return 1
     slug = land_steps.story_slug(wt)
     failed = _failed_checks(slug, sha) if slug and sha else []
-    root, branch = land_steps.main_checkout(wt), agent_loop.default_branch(wt)  # read before cleanup removes the worktree
+    root, branch = land_steps.main_checkout(wt), gitfiles.default_branch(wt)  # read before cleanup removes the worktree
     for line in cleanup(wt):
         print(line)
     if failed:

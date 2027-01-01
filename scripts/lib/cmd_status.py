@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, figures, intake, local_config, open_issues, owner_queue, run_lock, saved_state
+from lib import agent_loop, cmd_owner, failure_log, figures, intake, limits, local_config, open_issues, owner_queue, run_lock, saved_state
 from lib.claims import read_claims
 from lib.drain_io import DROUGHT
 from lib.local_config import OC_ROOT
@@ -582,7 +582,7 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
     if total := sum(held.values()):
         lines.append("Validation turns, the last hour: " + ", ".join(f"{kind} {100 * sec // total}%" for kind, sec in sorted(held.items(), key=lambda kv: -kv[1]))
                      + f" of the held seconds. Longest wait {max(row.get('waited', 0) for row in hour)} seconds.")
-    notes = [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]
+    notes = [n for name in limits.LIMITS if (n := limits.limit_note(name))]
     return lines + [next_line(ready, slug)] + notes + warnings
 
 
@@ -840,7 +840,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
     lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]
     lines += ["", "## Speed and cost", "", *figures.speed_lines(record, log, mine, start, end)]
-    if notes := [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]:
+    if notes := [n for name in limits.LIMITS if (n := limits.limit_note(name))]:
         lines += ["", "## Limits", "", *(f"- {n}" for n in notes)]
     lines += ["", "## What changed on the computer", ""]
     stated = []

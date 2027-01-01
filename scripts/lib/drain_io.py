@@ -238,7 +238,7 @@ class Io:
 
     def branch(self) -> str:
         """The repo's default branch, which every ancestry and count check reads."""
-        return agent_loop.default_branch(self.repo)
+        return gitfiles.default_branch(self.repo)
 
     def now(self) -> float:
         """The clock a drain's end time is compared with."""
@@ -258,7 +258,7 @@ class Io:
         shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
         if not agent_loop.is_engine_repo(self.repo):
             return ""
-        behind, state = repo_state.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
+        behind, state = repo_state.main_checkout_lag(OC_ROOT, fetch=True, branch=gitfiles.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
         if state == "unknown":
             return ""  # git could not read the checkout, so the condition is not shown cleared and an open line stays
         if state == "clean" and behind:

@@ -213,7 +213,7 @@ def related_to(body, stories):
 def landing(root):
     """(branch, ref, note): the branch stories land on (default_branch), the ref the Files area check reads for it and a note when that copy may be old.
     One fetch of the branch runs first, so a file origin gained since the last fetch is seen; the ref is origin's copy, else the local branch, else None, and the fetch never prompts, since a prompt would hang a filing."""
-    branch = agent_loop.default_branch(root)
+    branch = gitfiles.default_branch(root)
     fetched = gitfiles.run(root, "fetch", "--quiet", "origin", branch, timeout=60,
                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0
     origin = f"origin/{branch}"

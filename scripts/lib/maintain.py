@@ -157,7 +157,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     for repo in repo_state.fleet_repos(cfg.root):
         if (base := _base_ref(repo)) is None:
             continue
-        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES | {agent_loop.default_branch(repo)}
+        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES | {gitfiles.default_branch(repo)}
         merged = set(gitfiles.run(repo, "branch", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split())
         theirs = placement.CLOSED_BRANCH.fullmatch if repo.resolve() in swept else lambda _: None
         mergeable = sorted(b for b in merged - busy if not theirs(b))
@@ -280,7 +280,7 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     root = root or OC_ROOT
     fetched = gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
     failed = [Problem("checkout", f"{root}: git fetch failed: {fetched.stderr.strip()[:200]}", fixable=True, unread=True)] if fetched.returncode else []
-    branch = agent_loop.default_branch(root)
+    branch = gitfiles.default_branch(root)
     behind, state = repo_state.main_checkout_lag(root, branch=branch)
     from lib import main_checkout
     drifted = failed + [Problem("checkout", line) for line in main_checkout.drift(root)]
@@ -686,7 +686,7 @@ def check_engine_failures(fix: bool) -> list[Problem]:
         return found
     cfg = local_config.backlog_config(OC_ROOT)
     slug, gh = f"{cfg['repoOwner']}/{cfg['repoName']}", partial(board_api.gh_api, lane="maintain")
-    run = intake.failed_ci_run(slug, gh, agent_loop.default_branch(OC_ROOT))
+    run = intake.failed_ci_run(slug, gh, gitfiles.default_branch(OC_ROOT))
     jobs = intake.api_json(gh, f"repos/{slug}/actions/runs/{run['id']}/jobs").get("jobs") or [] if run else []
     bad = next((j for j in jobs if j.get("conclusion") == "failure" and j.get("id")), None)
     log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs", "--allow-escape-sequences"]) if bad else None
@@ -794,7 +794,7 @@ def _folded_step(problems: list[Problem]) -> list[str]:
     whose commit hooks predate origin/main and the fix (none when it differs nowhere or the read failed), and one for the loose files."""
     lines = []
     if places := [p.text.split(HOOKS_MARK)[0] for p in problems if p.step == "hooks" and not p.unread]:
-        base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
+        base = f"origin/{gitfiles.default_branch(OC_ROOT)}"
         lines.append(f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: {', '.join(places)}. "
                      f"Rebase each with `git -C \"<path>\" rebase {base}`, then run `olivercode worktree fix \"<path>\"` on each")
     if any(p.step == "placement" and _folded(p) for p in problems):

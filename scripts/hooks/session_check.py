@@ -24,7 +24,7 @@ if sys.version_info[:2] < MIN_PYTHON:
              f"No tool call is blocked. Fix: {PYTHON_FIX}, then run `olivercode install`.")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": _text}, "systemMessage": _text}))
     sys.exit(0)
-from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
+from lib import failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
 from lib.failure_log import failed_open  # noqa: E402,F401 -- tests and the notes above call it from here
 
 
@@ -96,7 +96,7 @@ def old_changes(root: Path) -> list[str]:
     days = int((time.time() - min(times)) // 86400) if times else 0
     if days < 2:
         return []
-    base = f"origin/{agent_loop.default_branch(root)}"
+    base = f"origin/{gitfiles.default_branch(root)}"
     land = (f"A main checkout takes no commit, so to land them make a worktree with `git -C {root} worktree add -b story/N WORKTREE {base}`, "
             "move the changes there, commit and run `olivercode land WORKTREE STORY`. "
             if main_checkout.is_main_checkout(root) else

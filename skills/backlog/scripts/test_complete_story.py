@@ -685,7 +685,7 @@ class LogLandedBuilder(unittest.TestCase):
         def runner(args):
             seen.append(args)
             return subprocess.CompletedProcess(args, 0, '{"permissions": {"push": true}}' if args == ["repos/o/r"] else "https://x/1", "")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+        with unittest.mock.patch.object(cs.gitfiles, "default_branch", return_value="main"):
             ok = cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", runner)
         return ok, (seen[-1][-3] if seen else "")
 
@@ -698,10 +698,10 @@ class LogLandedBuilder(unittest.TestCase):
 
     def test_a_mention_in_the_commit_body_refuses(self):
         root = self.make_repo("Do another thing (#8)\n\nFollows (#7) closely")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+        with unittest.mock.patch.object(cs.gitfiles, "default_branch", return_value="main"):
             self.assertFalse(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", lambda a: self.fail(f"posted {a}")))
 
     def test_no_commit_that_names_the_story_refuses(self):
         root = self.make_repo("Do another thing (#8)")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+        with unittest.mock.patch.object(cs.gitfiles, "default_branch", return_value="main"):
             self.assertFalse(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", lambda a: self.fail(f"posted {a}")))

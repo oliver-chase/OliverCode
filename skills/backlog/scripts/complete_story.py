@@ -20,7 +20,6 @@ from lib import model  # noqa: E402
 from lib import board_mirror  # noqa: E402  one name per module, so state is not split
 from lib import gh_budget, gitfiles  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
-from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claims, placement  # noqa: E402
 import board_rest  # noqa: E402
@@ -71,7 +70,7 @@ def sub_issues(repo, story, runner):
 
 def log_landed_builder(story, root, config, runner=gh_api):
     """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
-    base = f"origin/{agent_loop.default_branch(root)}"
+    base = f"origin/{gitfiles.default_branch(root)}"
     found = gitfiles.run(root, "log", base, "--format=%h %s", "--fixed-strings", f"--grep=(#{story})").stdout.splitlines()
     found = [line.split()[0] for line in found if not log_action.commit_names_story(line.split()[0], story, root)]
     if not found:
@@ -122,7 +121,7 @@ def call(runner, args):
 
 def unlanded(story, root):
     """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None."""
-    base = f"origin/{agent_loop.default_branch(root)}"
+    base = f"origin/{gitfiles.default_branch(root)}"
     done = gitfiles.run(root, "rev-list", "--count", "--ignore-missing", f"refs/heads/story/{story}", f"refs/remotes/origin/story/{story}", f"^{base}")
     if done.returncode == 0 and done.stdout.strip() == "0":
         return None

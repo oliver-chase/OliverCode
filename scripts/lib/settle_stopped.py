@@ -583,7 +583,7 @@ def judge_answer(item: dict, say=print) -> None:
 
 def landed_subjects(repo: dict, since: float) -> list[str] | None:
     """The subjects of the commits origin's default branch gained since `since', newest first, or None when git cannot say."""
-    ran = gitfiles.run(Path(repo["path"]), "log", f"origin/{agent_loop.default_branch(repo['path'])}", f"--since={int(since)}", "-n", "200",
+    ran = gitfiles.run(Path(repo["path"]), "log", f"origin/{gitfiles.default_branch(repo['path'])}", f"--since={int(since)}", "-n", "200",
                        "--format=%s", timeout=60)
     return ran.stdout.splitlines() if ran.returncode == 0 else None
 
@@ -614,7 +614,7 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
         stories += [f"- {repo['slug']} #{i['number']}: {i.get('title', '')}\n{i.get('body') or ''}" for i in issues if claims.own_people(i)]
     first, checkout = Path(repos[0]["path"]), Path(tempfile.mkdtemp(prefix="headsdown-goal-"))
     # shortcut: the checkout is the first repo's, so a goal across several repos reads the others through their commits and stories only, upgrade when a goal needs their code
-    with gitfiles.temp_worktree(first, f"origin/{agent_loop.default_branch(first)}", checkout, timeout=120) as made:
+    with gitfiles.temp_worktree(first, f"origin/{gitfiles.default_branch(first)}", checkout, timeout=120) as made:
         if not made:
             return unknown("The reviewer's checkout could not be made.")
         reply = review(f"The goal: {goal}\n\nRepos in scope: {', '.join(r['slug'] for r in repos)}\n\n" + ("\n\n".join(stories) or "No open story was written by the repos' own people."),

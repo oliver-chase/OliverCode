@@ -435,8 +435,8 @@ class DrainCase(Patched):
         settings.write_text('{"engineBranch": "staging"}')
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
             self.assertFalse(cmd_drain.is_engine(cmd_drain.OC_ROOT))
-            self.assertEqual("staging", cmd_drain.agent_loop.default_branch(cmd_drain.OC_ROOT))
-            self.assertNotEqual("staging", cmd_drain.agent_loop.default_branch(temp_dir(self)))
+            self.assertEqual("staging", drain_io.gitfiles.default_branch(cmd_drain.OC_ROOT))
+            self.assertNotEqual("staging", drain_io.gitfiles.default_branch(temp_dir(self)))
 
     def test_a_red_base_or_failed_ci_run_builds_only_p0_stories_and_posts_one_notification(self):  # #1431, #1482
         for kind, line in (("red", "FAIL: tests/test_x.py"), ("ci", "CI run https://ci.test/9 failed")):
@@ -953,7 +953,7 @@ class DrainCase(Patched):
         clone = temp_dir(self) / "clone"
         git(clone.parent, "clone", "-q", str(src), str(clone))
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
-            self.assertEqual("trunk", cmd_drain.agent_loop.default_branch(clone))
+            self.assertEqual("trunk", drain_io.gitfiles.default_branch(clone))
 
 class Steered(FakeIo):
     """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""

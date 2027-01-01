@@ -112,7 +112,7 @@ def quality(dir_: str) -> int:
             print(f"  [FAIL] syntax error in {dir_}/{rel}")
             issues += 1
     for where in quality_checks.hardcoded_main(dir_, files):
-        print(f"  [FAIL] {where} reads git for main; use agent_loop.default_branch")
+        print(f"  [FAIL] {where} reads git for main; use gitfiles.default_branch")
         issues += 1
     for problem in (*quality_checks.removals(dir_, files), *quality_checks.home_files(dir_, files), *quality_checks.direct_gh_calls(dir_, files)):
         print(f"  [FAIL] {problem}")
