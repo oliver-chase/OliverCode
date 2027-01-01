@@ -8,14 +8,9 @@ Take the skill folder from the owner. When the owner gives a skill name, look fo
 
 ## 2. Run the scan first
 
-A conversion removes the `portable: "false"` line from the frontmatter before this step, so the scan reads the skill. Then run:
+A conversion removes the `portable: "false"` line from the frontmatter before this step, so the scan reads the skill. Run the scan and checker from Portability in `SKILL.md` on `<folder>`.
 
-```bash
-python3 "$OC/skills/audit/scripts/portability.py" --skills <folder>
-python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
-```
-
-`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs, and it reports each cache folder. The checker's scope is set out in `SKILL.md`. Record the count of rows per rule. This is the before number.
+`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs, and it reports each cache folder. The checker's scope is the rules its `--baseline` output prints. Record the count of rows per rule. This is the before number.
 
 ## 3. Read the judgment rules
 
@@ -48,7 +43,7 @@ Wait for the owner to say which fixes to apply. Apply only those, each as the ro
 
 ## 6. Check again
 
-Rerun the scan and the checker from step 2 for the after number. The scan must exit 0, or list each row it leaves. Then run the clean-room test in step 3 of `SKILL.md`. Fix any failure the copy shows, with the owner's approval, and run it again.
+Run the scan and checker from Portability in `SKILL.md` again for the after number. The scan must exit 0, or list each row it leaves. Then run the clean-room test in step 3 of `SKILL.md`. Fix any failure the copy shows, with the owner's approval, and run it again.
 
 ## 7. Report
 

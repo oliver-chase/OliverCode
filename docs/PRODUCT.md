@@ -41,8 +41,7 @@ echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s origin/staging 
 - **Goal, metric and priorities**: owner.
 - **Feature and rewrite stories**: owner files the request, the drain builds it, and a fresh reader checks each medium or larger change.
 - **Tech choices inside a story**: the builder chooses the recommended option and records the reason in the commit message.
-- **Production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md)**: owner only.
-- **Deleting data, spending money, sending messages and owner-gated work**: owner, through the owner queue.
+- **What stays with the owner**: the list under "Brief" in `docs/BUILDER-RULES.md`, owner only. Owner-gated work goes to the owner, through the owner queue.
 
 ## Scope test
 
