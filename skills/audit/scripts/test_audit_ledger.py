@@ -13,6 +13,15 @@ def commit(root, files):
     commit_paths(root, "c")
 
 
+def pending_listing(root, *args):
+    """What `audit_ledger.py ROOT ARGS` prints."""
+    import contextlib, io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        audit_ledger.main(["audit_ledger.py", str(root), *args])
+    return out.getvalue()
+
+
 class LedgerTest(unittest.TestCase):
     def test_a_run_line_records_the_date_and_finding_count_and_survives_later_marks(self):
         root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n", "b.py": "y = 2\n"})
@@ -83,12 +92,35 @@ class LedgerTest(unittest.TestCase):
         audit_ledger.mark(root, [])
         self.assertNotIn("b.py", audit_ledger.read_ledger(root))
 
+    def test_a_file_no_reader_can_read_is_left_out_of_pending_and_named(self):
+        cases = {"icon.icns": (b"\0\x01", "binary"), "library.min.js": (b"var a=1;\n", "minified"),
+                 "notes.py": (b"x = 1\n", None), "page.js": (b"x" * 200000 + b"\n", None)}
+        for name, (body, reason) in cases.items():
+            with self.subTest(file=name):
+                root = scratch_repo(temp_dir(self))
+                (root / name).write_bytes(body)
+                commit_paths(root, "c")
+                self.assertEqual(audit_ledger.pending(root), [] if reason else [name])
+                self.assertEqual(f"left out: {name} ({reason})" in pending_listing(root, "--pending"), reason is not None)
+
     def test_batches_split_the_pending_files_and_cover_each_exactly_once(self):
         root = scratch_repo(temp_dir(self), files={"a/1.py": "x\n" * 2, "a/2.py": "x\n" * 2, "b/3.py": "x\n" * 2, "c/big.py": "x\n" * 9})
+        (root / "d").mkdir()
+        (root / "d" / "icon.icns").write_bytes(b"\0")
+        (root / "d" / "library.min.js").write_text("var a=1;\n")
+        commit_paths(root, "c")
         audit_ledger.mark(root, ["a/1.py"])
         found = audit_ledger.batches(root, 4)
         self.assertEqual(found, [(["a/2.py", "b/3.py"], 4), (["c/big.py"], 9)])
         self.assertEqual(sorted(p for b, _ in found for p in b), audit_ledger.pending(root))
+        self.assertTrue(pending_listing(root, "--batches", "3000").splitlines()[-1].endswith("; left out: d/icon.icns (binary), d/library.min.js (minified)"))
+
+    def test_an_earlier_record_of_a_file_now_left_out_does_not_call_it_gone(self):
+        root = scratch_repo(temp_dir(self), files={"library.min.js": "var a=1;\n", "b.py": "y = 2\n"})
+        audit_ledger.mark(root, ["library.min.js", "b.py"])
+        self.assertEqual(audit_ledger.gone(root), [])
+        self.assertEqual(audit_ledger.pending(root), [])
+        self.assertNotIn("gone since the audit", pending_listing(root, "--pending"))
 
     def test_a_run_from_a_linked_worktree_writes_the_ledger_there_and_leaves_the_target_clean(self):
         import os
