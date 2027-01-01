@@ -44,8 +44,9 @@ def installed_root():
 
 
 def patch_landed(root, branch, commit):
-    """True when `branch` holds a commit with `commit`'s patch ID: a rewritten commit has a new ID but the same patch, which `git cherry` marks "-"."""
-    return gitfiles.run(root or ".", "cherry", branch, commit, f"{commit}^").stdout.startswith("-")
+    """True when `branch` holds a commit with `commit`'s patch ID: a rewritten commit has a new ID but the same patch, which `git cherry` marks "-"; a merge lists each side commit, and every one must be marked."""
+    lines = gitfiles.run(root or ".", "cherry", branch, commit, f"{commit}^").stdout.splitlines()
+    return bool(lines) and all(line.startswith("-") for line in lines)
 
 
 def _missing(oc, commits):

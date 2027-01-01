@@ -223,7 +223,7 @@ def check_args(args, git, pushed, names_story):
     if args.agent_from_commit:
         if args.role != "builder" or args.agent:
             problems.append("--agent-from-commit needs --role builder and no --agent")
-        elif HASH.match(args.commit):
+        elif HASH.match(args.commit or ""):
             agent = git(args.commit, root)
             if not agent:
                 problems.append(f"git found no author for commit {args.commit}")
