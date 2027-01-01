@@ -1,10 +1,13 @@
 """The fleet root, the skill walk and the scan-root argument that the audit scripts share."""
 
-import json
 import os
 import re
-import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # lib loads by path: this module is shared, so no caller has it on the path
+from lib import gitfiles  # noqa: E402
+from lib.local_config import load_local  # noqa: E402
 
 ROOT_ENV = "SKILL_FLEET_ROOT"
 NON_SKILL_DIRS = {"docs"}
@@ -32,20 +35,6 @@ def is_test(rel):
     return bool(TEST.search(rel))
 
 
-def load_local():
-    """The settings file's contents, or {} when it is missing or unreadable. The file is `$OLIVERCODE_LOCAL_CONFIG` when
-    set, else `olivercode.local.json` at the root of the git repo this skill sits in, else in the working folder."""
-    if os.environ.get("OLIVERCODE_LOCAL_CONFIG"):
-        path = Path(os.environ["OLIVERCODE_LOCAL_CONFIG"]).expanduser()
-    else:
-        here = Path(__file__).resolve()
-        path = next((d for d in here.parents if (d / ".git").exists()), Path.cwd()) / "olivercode.local.json"
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
 def read(repo, rel):
     """A repo file's text, or "" when it cannot be read as UTF-8."""
     try:
@@ -69,26 +58,22 @@ class GitError(RuntimeError):
 
 
 def git(repo, *args, strict=False):
-    """The output of `git -C repo ...`, a byte that is not UTF-8 replaced, or "" when git fails. `strict` raises GitError with git's message instead."""
-    try:
-        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
-    except OSError as exc:
-        if strict:
-            raise GitError(f"git {args[0]} could not run in {repo}: {exc}") from exc
-        return ""
-    if done.returncode != 0 and strict:
+    """The output of `git -C repo ...` through gitfiles.run (sealed for a sealed repo), a byte that is not UTF-8 replaced, or "" when git fails.
+    `strict` raises GitError with git's message instead: a git fault is never read as an empty result."""
+    done = gitfiles.run(Path(repo), *args)
+    if done.returncode and strict:
         raise GitError(f"git {args[0]} failed in {repo} ({done.returncode}): {done.stderr.strip()[-200:]}")
     return done.stdout if done.returncode == 0 else ""
 
 
 def tracked(repo):
     """Tracked files of a git repo that exist on disk. Outside git, every file under `repo` except hidden ones."""
-    done = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True, errors="replace")
-    if done.returncode:
-        root = Path(repo)
-        return sorted(str(p.relative_to(root)) for p in root.rglob("*")
-                      if p.is_file() and not any(part.startswith(".") for part in p.relative_to(root).parts))
-    return [f for f in done.stdout.split("\0") if f and (Path(repo) / f).is_file()]
+    root = Path(repo)
+    files = gitfiles.tracked_files(root)
+    if files:
+        return [f for f in files if (root / f).is_file()]
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*")
+                  if p.is_file() and not any(part.startswith(".") for part in p.relative_to(root).parts))
 
 
 def scan_root(argv, default=FLEET_ROOT):

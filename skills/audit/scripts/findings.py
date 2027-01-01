@@ -585,10 +585,7 @@ def verdicts(led, session, source, claims):
     remembered = 0
     for r in rows:
         if r["status"] == "rejected" and r["where"]:
-            audit_ledger_path = ROOT / "skills/audit/scripts/audit_ledger.py"
-            out = run([sys.executable, str(audit_ledger_path), led["target"], "--reject",
-                      _path(r["where"]), "--claim", r["text"]])
-            remembered += "rejection recorded" in out.stdout
+            remembered += bool(audit_ledger.reject(led["target"], _path(r["where"]), r["text"]))
     return counts, remembered
 
 

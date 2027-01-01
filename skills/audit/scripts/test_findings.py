@@ -442,6 +442,7 @@ class Pipeline(Base):
         (claims / "B1-R4.txt").write_text("- **B1-R4** Accuracy, suspected. `d.py:4` counts wrong.\n")
         src.write_text(src.read_text() + "B1-R4 | unproven | - | needs the prod log | probe it\n")
         calls = []
+        reject = self.enterContext(mock.patch.object(audit_ledger, "reject", return_value=True))
         code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead",
                                  run=fake_run(calls))
         led = findings.load(self.path)
@@ -449,9 +450,9 @@ class Pipeline(Base):
         self.assertEqual([(f["lens"], f["priority"], f["verdict"]["status"], f["claim"]) for f in led["findings"]],
                          [("accuracy", "P1", "confirmed", "B1-R1"), ("self-containment", "P2", "confirmed", "B1-R3"),
                           ("accuracy", None, "unproven", "B1-R4")])
-        rejects = [c for c in calls if "--reject" in c]
-        self.assertEqual(len(rejects), 1)
-        self.assertIn("b.py", rejects[0])
+        self.assertEqual(reject.call_count, 1)
+        self.assertEqual(reject.call_args.args[1], "b.py")  # the rejected claim's file, remembered in-process
+        self.assertIn("(1 remembered)", out)
         self.assertFalse(led["chunks"]["B1"]["done"])  # a verdict line does not close the chunk
         findings.add(led, "B1", item(where="e.py:1", defect="found after the verdicts"))
         (claims / "Z9-R1.txt").write_text("- **Z9-R1** Accuracy, suspected. `e.py:5` counts wrong.\n")
