@@ -1,6 +1,6 @@
 # System map
 
-Written by each whole-repo audit from the readers' job rows (`skills/audit/references/system.md`, "The system map"). One row per job, with every file that does it.
+Written by each whole-repo audit from the findings and the audit session's own read of the files (`skills/audit/references/system.md`, "The system map"). One row per job, with every file that does it.
 
 | Job | What it does | Places | Guarded by |
 |---|---|---|---|

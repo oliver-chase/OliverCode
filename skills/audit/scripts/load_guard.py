@@ -14,6 +14,7 @@ except ImportError:
         return 1
 
 MAX_READERS = 12
+MUTATION_CAP = 10  # mutation runs one audit may make to confirm its findings
 
 
 def advice(load, cores):
@@ -32,7 +33,7 @@ def main():
         print(f"wait: load {load:.0f} on {cores} cores. Start nothing heavy and ask again in five minutes.")
         return 2
     readers = min(readers, audit_reader_limit())
-    print(f"readers: {readers}\nmutations: {'yes' if mutations else 'no'}")
+    print(f"readers: {readers}\nmutations: {'yes' if mutations else 'no'}\nmutation cap: {MUTATION_CAP} runs per audit")
     return 0
 
 
