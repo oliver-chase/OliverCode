@@ -1,6 +1,6 @@
 # Security
 
-A security audit reports proven boundary crossings and nothing else. A finding names a lower-trust principal, the boundary it crosses and the effect observed on the other side. This route loads on "security audit" and runs the procedure of `SKILL.md` with the steps below in place of the lens tables.
+A security audit reports proven boundary crossings and nothing else. A finding names a lower-trust principal, the boundary it crosses and the effect observed on the other side. This focus loads on "security audit" and runs the procedure of `SKILL.md` with the steps below in place of the lens tables.
 
 ## 1. Map
 
@@ -11,7 +11,7 @@ Write the map before judging any code. Read the repo and record:
 - **Sinks.** Every place input lands: queries, shell and process calls, file paths, templates and HTML, deserializers, outbound requests, logs, permission and identity decisions
 - **Trust edges.** Each place data or authority moves from a lower-trust principal to a higher one
 
-The map is a table of principal, holds, entry points and sinks, written to `docs/SYSTEM-MAP.md`.
+The map is a table of principal, holds, entry points and sinks, written to the `## Security` section of `docs/SYSTEM-MAP.md`, the one home of this map.
 
 ## 2. Load attack classes
 

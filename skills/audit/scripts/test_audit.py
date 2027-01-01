@@ -56,8 +56,10 @@ class AuditDriver(unittest.TestCase):
         audit.require(["map", "outcome", "read", "verify", "cut", "screens", "plan"], "file")  # a record from before the system step is still read
 
     def test_a_route_with_no_cut_pass_is_not_asked_for_one(self):
-        audit.require(["map", "read", "verify"], "file", "docs")
-        self.assertEqual(audit.route_steps("docs"), ("map", "read", "verify", "file", "report"))
+        audit.require(["map", "read", "verify"], "file", "docs")  # an old record of the docs route still reads
+        for route in ("docs", "security"):
+            self.assertEqual(audit.route_steps(route), ("map", "read", "verify", "file", "report"))
+        self.assertEqual(audit.main(["audit.py", "run", "x", "--session", "s", "--focus", "speed"]), 1)  # an unknown focus is refused
         self.assertEqual(audit.route_steps("cut"), ("cut", "file", "report"))
         self.assertEqual(audit.route_steps("screens"), ("screens", "file", "report"))
 

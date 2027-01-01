@@ -40,7 +40,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 5. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
 6. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
 7. A reader judges the sweep rows and does not search for them again
-8. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
+8. Run the old-version scan in `lenses.md` lens 11, and give its lines to the readers with the batch
 9. The audit session runs mutations in a scratch copy, only while `load_guard.py` prints `mutations: yes`, and stops at 10 runs in all. It runs the `fail-open` rows first: it removes each row's gate and runs the test that covers it; a test that fails records the row as protected, and a gate no test covers, or whose test still passes, is filed as an unprotected gate. Then it runs the `edge` rows rule 4 covers: it moves each cutoff, and files a row whose mutation no test fails as a finding
 
 ## The reviewer brief
@@ -53,7 +53,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 >
 > The target is meant to be: `<one sentence>`. Your slice is this batch: `<the batch's files>`. Read every line of every file in full, and name any file you did not finish.
 >
-> Apply the twelve lenses in `<path to lenses.md>`, and verify each finding against the code before you report it. Check every count, exit code, and always, only or never claim against the code. Compare each test's name with what it asserts, name each test that touches the real home, `gh` or a system command. Use step 3 of `<path to leftovers.md>` for the old-version kinds. Read `<path to VOICE.md>` first.
+> Apply the twelve lenses in `<path to lenses.md>`, and verify each finding against the code before you report it. Check every count, exit code, and always, only or never claim against the code. Compare each test's name with what it asserts, name each test that touches the real home, `gh` or a system command. Use lens 11 for the old-version kinds. Read `<path to VOICE.md>` first.
 >
 > Report only defects with evidence, of every kind: bugs, over-engineering, inefficiency, dead code, optimization, missing, stale or wrong documentation, and functionality gaps. Return a ranked list, each with an id prefixed with its batch (B2-R1, B2-R2 and so on), the lens, `file:line`, the defect in one sentence, the command or code that proves it and the smallest fix. Then add a second list headed "Simplify": every file, function, export, flag, config key, test or gate in your slice that could be deleted, merged, shrunk or replaced by a standard tool with the same behavior, each with the lines it removes and the evidence of use. Then one map row per job in your slice: the job, what it does in one sentence, every file that does it, and the test files that run it (or "none"). Then list your clean files and your totals of files and lines read. Keep it under 1,500 words. The lead re-checks your claims, so cite the exact line and command. Read only: do not run tests, scratch repos or mutations. For a suspected bug or a test that cannot fail, cite the file and line and the one command the lead should run. Each duplicate-test claim names the other test's covering assertion. List each cutoff that rule 4 covers and no test reaches, with the mutation that proves it, for the lead to run.
 

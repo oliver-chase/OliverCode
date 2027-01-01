@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The audit's steps, in the order SKILL.md's procedure runs them, the chat's pointer to them, and the one command that reads the files.
 STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` checks before any filing or report.
-    audit.py run TARGET --session S [--story N] [--route whole]   # read every pending file in waves, save each finding in the ledger, then mark the files read
-        # and have a fresh checker per file judge every finding that has no verdict (the verify step); on the whole route, once no file is pending, it then
+    audit.py run TARGET --session S [--story N] [--focus cuts|screens|security]   # read every pending file in waves, save each finding in the ledger, then mark the files read
+        # and have a fresh checker per file judge every finding that has no verdict (the verify step); with no focus, once no file is pending, it then
         # records the map and outcome steps, runs the leftover search and cut measure (cut), the app (screens) and one reader over the findings, those results,
         # docs/SYSTEM-MAP.md and docs/PRODUCT.md (system), whose findings a fresh checker judges; last it files what was confirmed (file_findings)
 A chat and a drain both call `run`. Exit 1 names the session that holds an open audit. Tests: python3 -m unittest test_audit
@@ -23,14 +23,15 @@ import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
 LEDGER_STEPS = ("map", "outcome", "read", "verify", "cut", "screens", "system", "plan", "file", "report")
-ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut", "screens")
+ROUTES = ("whole", "security", "cut", "screens")  # an audit with no focus, then one focus each; a record of the old skills, docs, changes, plan and leftovers routes still reads as the base steps
+FOCUS = {"cuts": "cut", "screens": "screens", "security": "security"}
 WHOLE_ONLY = ("outcome", "cut", "screens", "system", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route and the screens step on the screens route
 ONLY_ROUTES = {"cut": ("cut", "file", "report"),  # a size question: the cut pass, its filing and its report, nothing wider
                "screens": ("screens", "file", "report")}  # "audit the screens": the screens step, its filing and its report
 
 
 def route_steps(route, done=()):
-    """The steps ROUTE owes, in order: the outcome, cut, screens, system and plan steps only on the whole-target route, the cut and screens routes hold their own step alone.
+    """The steps ROUTE owes, in order: the outcome, cut, screens, system and plan steps only with no focus, the cuts and screens focus hold their own step alone, and any other route, security or an old record's, the base steps.
     A record whose plan step is in DONE with no system step predates that step and is not asked for it."""
     if route in ONLY_ROUTES:
         return ONLY_ROUTES[route]
@@ -447,7 +448,9 @@ def main(argv):
         return 2
     opts = dict(zip(args[2::2], args[3::2]))
     try:
-        path, led, left = run(args[1], opts.get("--session", ""), opts.get("--story"), opts.get("--route", "whole"))
+        if opts.get("--focus", "") not in ("", *FOCUS):
+            raise Refused(f"focus {opts['--focus']!r} is not one of {', '.join(FOCUS)}. Fix: pass --focus with one of them, or none")
+        path, led, left = run(args[1], opts.get("--session", ""), opts.get("--story"), FOCUS.get(opts.get("--focus", ""), "whole"))
     except Refused as exc:
         print(f"REFUSED: {exc}")
         return 1

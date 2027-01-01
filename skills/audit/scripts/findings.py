@@ -2,7 +2,7 @@
 """The findings ledger of a chunked audit: every chunk writes here, and one coordinator files and reports.
 
 Usage:
-    findings.py LEDGER start --target T --coordinator S --chunks a,b,c [--route whole]   # route: whole, skills, docs, ...
+    findings.py LEDGER start --target T --coordinator S --chunks a,b,c [--route whole]   # route: whole (no focus), security, cut or screens
         # a whole-target start over more than CHUNK_FILE_LIMIT tracked files is refused with one chunk
     findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test] [--kind strategic]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields

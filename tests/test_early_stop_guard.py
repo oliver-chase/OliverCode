@@ -203,6 +203,10 @@ class EarlyStopGuard(unittest.TestCase):
         self.assertIn("map, read, file, report", out.get("reason", ""))
         self.assertIn("findings.py LEDGER step", out.get("reason", ""))
         self.assertTrue(audit.is_open("sess-1"))
+        run = [tool("Bash", {"command": "python3 skills/audit/scripts/audit.py run . --session sess-1", "run_in_background": True}),
+               result("Command running in background with ID: au1")]
+        self.assertFalse(self.blocks(user("x"), *run, SUMMARY))  # the running audit command closes the audit itself
+        self.assertTrue(self.blocks(user("x"), *run, user("<task-notification><task-id>au1</task-id></task-notification>"), SUMMARY))
 
     def test_an_open_audit_still_allows_a_stop_that_asks_the_owner_a_question(self):
         audit.open_audit("sess-1")
