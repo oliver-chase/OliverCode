@@ -72,7 +72,7 @@ def log_landed_builder(story, root, config, runner=gh_api):
     """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
     base = f"origin/{agent_loop.default_branch(root)}"
     found = gitfiles.run(root, "log", base, "--format=%h %s", "--fixed-strings", f"--grep=(#{story})").stdout.splitlines()
-    found = [line.split()[0] for line in found if f"(#{story})" in line.split(maxsplit=1)[-1]]  # the subject only, never the body
+    found = [line.split()[0] for line in found if not log_action.commit_names_story(line.split()[0], story, root)]
     if not found:
         return False
     files = gitfiles.run(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", found[0]).stdout.split()

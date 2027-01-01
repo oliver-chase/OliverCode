@@ -79,12 +79,12 @@ def commit_pushed(commit, root=None):
 
 
 def commit_names_story(commit, story, root=None):
-    """None when the message of `commit` contains #STORY, else the reason it does not, so a close names its own commit."""
-    done = gitfiles.run(root or ".", "log", "-1", "--format=%B", commit)
+    """None when the subject of `commit` ends in (#STORY), else the reason it does not, so a close names its own commit and never one that only mentions it."""
+    done = gitfiles.run(root or ".", "log", "-1", "--format=%s", commit)
     if done.returncode != 0:
         return f"commit {commit} is not in this checkout, so its message cannot be read"
-    if not re.search(rf"#{story}(?!\d)", done.stdout):
-        return f"commit {commit} does not name #{story} in its message, so it is not this story's commit"
+    if not re.search(rf"\(#{story}\)\s*$", done.stdout):
+        return f"commit {commit} does not name #{story} in its subject, so it is not this story's commit"
     return None
 
 
