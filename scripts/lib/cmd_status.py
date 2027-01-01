@@ -478,8 +478,9 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     every = failure_log.run_log_rows()  # unfiltered: the validation rows carry the turns figures
     log = [row for row in every if "check" not in row]
     held = claims(stamp, slug)
-    lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
-    if slug and alive():
+    running = alive()
+    lines = activity(stamp, held, every, running, next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
+    if slug and running:
         lines.insert(0, where_banner(stamp, held, log, slug, float(live_run(slug, stamp).get("since", stamp))))
     open_items = owner_queue.open_items()
     name = repo.name if repo else ""

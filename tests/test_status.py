@@ -135,7 +135,7 @@ class TestWhere(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # the run log is read from here
 
-    def where(self, argv, problem="", held=None, log=None, items=None):
+    def where(self, argv, problem="", held=None, log=None, items=None, alive=None):
         lines = []
         read = mock.patch.object(cmd_status.failure_log, "run_log_rows", return_value=log) if log is not None else contextlib.nullcontext()
         with read, mock.patch.object(cmd_status, "claims", return_value=held or {}), \
@@ -143,8 +143,14 @@ class TestWhere(unittest.TestCase):
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
                 mock.patch.object(cmd_status.owner_queue, "open_items", return_value=items if items is not None else [{"id": 4, "step": "Pick a name"}]), \
                 mock.patch("lib.drain_io.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
-            code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
+            code = cmd_status.command_where(argv, out=lines.append, alive=alive or (lambda: True))
         return code, lines
+
+    def test_where_asks_whether_the_run_is_alive_once(self):  # F31
+        asked = mock.Mock(return_value=True)
+        code, _ = self.where(["r"], alive=asked)
+        self.assertEqual(0, code)
+        asked.assert_called_once_with()
 
     def test_where_answers_in_one_read_and_json_carries_the_same_parts(self):
         code, lines = self.where(["r"], problem="Problem: hooks: stale")
