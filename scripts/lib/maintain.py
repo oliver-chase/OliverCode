@@ -915,7 +915,7 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
 
 
 def report(problems: list[Problem], fix: bool) -> int:
-    """Log every step to maintenance.log and print only each owner decision with its recommendation, so a run that needs nothing prints nothing."""
+    """Log every step to maintenance.log and the failure log once, and print and queue only a step DECISION names, with its recommendation, so a run that needs nothing prints nothing."""
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     lines = [f"OliverCode maintain {stamp} ({'fixing' if fix else 'checking only'})",
              f"  interpreter: {sys.executable} ({sys.version_info[0]}.{sys.version_info[1]})"]
@@ -930,15 +930,16 @@ def report(problems: list[Problem], fix: bool) -> int:
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION" and not _folded(p):  # the hooks and loose-file steps ask once for all, below
+        if state == "NEEDS A DECISION" and p.step in DECISION and not _folded(p):  # the hooks and loose-file steps ask once for all, below
             asked.append(_owner_step(p))
             _queue_decision(asked[-1])
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
     for line in _folded_step(problems):
-        asked.append(line)
-        _queue_decision(line)
+        if _step_name(line) in DECISION:
+            asked.append(line)
+            _queue_decision(line)
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)

@@ -12,6 +12,9 @@ from lib import health_machine, maintain, owner_queue, placement, repo_repair
 class EveryStepDecides(dict):
     """A DECISION table where every maintain step names a decision, so a test of the queue's lifecycle (once, closed when gone) queues each step."""
 
+    def __contains__(self, key):
+        return True
+
     def get(self, key, default=None):
         return "permission"
 

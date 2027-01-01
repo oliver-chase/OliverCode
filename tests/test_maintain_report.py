@@ -50,8 +50,13 @@ class TestReport(Base):
 
     def test_only_an_owner_decision_prints_with_its_recommendation(self):
         self.assertEqual("", quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[1])
-        out = quiet(maintain.report, [OUT], True)[1]
+        self.assertEqual("", quiet(maintain.report, [OUT], True)[1])  # no DECISION entry: logged once, never queued
+        self.assertEqual([], owner_queue.open_items())
+        self.assertEqual(1, failure_log.log_path().with_name("health-notes.log").read_text().count("placement: repo out of place"))
+        with mock.patch.object(maintain, "DECISION", {"placement": "permission"}):
+            out = quiet(maintain.report, [OUT], True)[1]
         self.assertEqual(f"{LINE}. Recommend: leave it until you have read it, since no safe change is known\n", out)
+        self.assertEqual([LINE], [i["step"] for i in owner_queue.open_items()])
 
 
 OUT = maintain.Problem("placement", "repo out of place: /x. move it")
