@@ -142,9 +142,10 @@ def _shape():
             "required": ["findings", "unread"]}
 
 
-def _keep_findings(path, found):
+def _keep_findings(path, found, judged=None):
     """Add a batch's findings to the ledger at PATH under its first chunk still reading, or a new one, and close that chunk.
-    A finding the ledger refuses is kept whole with its reason in the ledger's `unsaved` list, and the others are saved."""
+    A finding the ledger refuses is kept whole with its reason in the ledger's `unsaved` list, and the others are saved.
+    A system reader's JUDGED results are kept in the same save."""
     import findings
     from lib import owner_queue
     with failure_log.locked(Path(path)):
@@ -161,6 +162,8 @@ def _keep_findings(path, found):
             except (findings.Refused, TypeError, KeyError, IndexError, AttributeError) as exc:
                 led.setdefault("unsaved", []).append({"finding": item, "reason": str(exc)})
         findings.done(led, chunk)
+        if judged is not None:
+            findings.judge(led, judged)
         findings.save(path, led)
 
 
@@ -299,9 +302,6 @@ def _due_step(led):
     return next((s for s in route_steps(led["route"], led["steps"]) if s not in led["steps"]), None)
 
 
-SYSTEM_ROWS = 400  # the most script rows the system reader is given, the rest are counted
-
-
 def _record(path, session, step, record=None):
     """Record STEP in the ledger at PATH when it is the step due."""
     import findings
@@ -313,32 +313,48 @@ def _record(path, session, step, record=None):
 
 
 def _cut_results(target):
-    """The cut pass's record from the scripts: the leftover search's rows and the large test areas. The checks no script runs are left to the system reader."""
+    """The cut pass's record from the scripts: the leftover search's rows and the large test areas. Each other check waits for the system reader's result."""
     import findings
     done = findings.run([sys.executable, str(Path(__file__).with_name("sweep.py")), str(target)])
     if done.returncode:
         raise Refused(f"sweep.py failed ({done.returncode}): {done.stderr.strip()[-200:]}. Fix: run it on {target} and repair the error")
-    return {**{c: ["judged by the system reader"] for c in findings.CUT_CHECKS}, "leftover scan": done.stdout.splitlines(), "test mass": findings._large_tests(target)}
+    return {"leftover scan": done.stdout.splitlines(), "test mass": findings._large_tests(target)}
+
+
+def _system_shape():
+    """The system reader's reply: the findings, the unread files, and `judged`, a result for each check in findings.SYSTEM_CHECKS."""
+    import findings
+    judged = {"type": "object", "properties": {"check": {"type": "string", "enum": list(findings.SYSTEM_CHECKS)}, "looked_at": {"type": "string"},
+                                                "found": {"type": "array", "items": {"type": "string"}}}, "required": ["check", "looked_at", "found"]}
+    shape = _shape()
+    shape["properties"]["judged"] = {"type": "array", "items": judged}
+    shape["required"].append("judged")
+    return shape
 
 
 def read_system(target, path, session, story=None, stop=lambda: ""):
-    """One reader over the whole ledger: every finding, the cut and screens results, docs/SYSTEM-MAP.md and docs/PRODUCT.md when the repo has them.
-    Its findings are saved and the system step recorded; a reader that fails raises Refused and records nothing."""
+    """One reader over the whole ledger: every finding, the script results, the screens, docs/SYSTEM-MAP.md and docs/PRODUCT.md when the repo has them,
+    and a result for the map, the outcome and each cut check it is named for. Its findings and results are saved and the system step recorded;
+    a reader that fails, or leaves a check out, raises Refused and records nothing."""
     import findings
     from lib import agent_loop, model, standard
     if stop():
         return
     led = findings.load(path)
     root = Path(target)
-    rows = [r for v in led["cut_checks"].values() for r in v]
+    rows = findings.script_rows(led)
+    refs = Path(findings.ROOT, "skills/audit/references")
     docs = "".join(f"\n\n## {name}\n{(root / name).read_text(encoding='utf-8')}" for name in ("docs/SYSTEM-MAP.md", "docs/PRODUCT.md") if (root / name).exists())
     prompt = (f"You are judging {target} as a whole, and no single file shows what you look for: a fault between parts, a journey that breaks, a feature no other part reaches, "
               "a map that no longer matches the code. Make no edits. Verify each finding against the code before you report it.\n\n"
               f"{standard.text('audit')}\n\nFindings so far:\n" + "\n".join(f"{f['id']}: {f['defect']} | where {', '.join(f['where'])}" for f in led["findings"])
-              + "\n\nScript results:\n" + "\n".join(rows[:SYSTEM_ROWS]) + (f"\n... {len(rows) - SYSTEM_ROWS} more rows" if len(rows) > SYSTEM_ROWS else "")
-              + f"\n\nScreens:\n{findings._screens_text(led['screens'])}{docs}\n\nReply in the schema: each new finding, and `unread` [].")
+              + "\n\nScript results:\n" + "\n".join(rows[:findings.SYSTEM_ROWS]) + (f"\n... {len(rows) - findings.SYSTEM_ROWS} more rows" if len(rows) > findings.SYSTEM_ROWS else "")
+              + f"\n\nScreens:\n{findings._screens_text(led['screens'])}{docs}\n\n"
+              f"Give each check one result in `judged`, naming what you looked at and what you found (`found` [] when nothing). The checks: the map, "
+              f"its faults against the code, and the outcome, the live figure against the goal in docs/PRODUCT.md, both as {refs / 'system.md'} says; "
+              f"and each of {', '.join(findings.READER_CHECKS)}, as {refs / 'cut.md'} says. Reply in the schema: each new finding, `unread` [], and `judged`.")
     try:
-        reply = _note(model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_shape()))
+        reply = _note(model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet", schema=_system_shape()))
     except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
         reply = {"error": f"the system reader failed: {exc}"}
     if limit:
@@ -347,10 +363,12 @@ def read_system(target, path, session, story=None, stop=lambda: ""):
         agent_loop.log_round(f"story-{story}" if story else f"audit-{session}", 1, "sonnet", reply, kind="audit", audit=True)
     got = reply.get("structured")
     if why := reply.get("error") or (f"the system reader exited {reply['code']}" if reply.get("code") else "") or (
-            "" if isinstance(got, dict) and isinstance(got.get("findings"), list) else "the system reader's reply was not the findings shape"):
+            "" if isinstance(got, dict) and isinstance(got.get("findings"), list) and isinstance(got.get("judged"), list)
+            else "the system reader's reply was not the findings and results shape"):
         raise Refused(why)
+    judged = findings.judged_record(got["judged"])  # refused before anything is saved
     try:
-        _keep_findings(path, got["findings"])
+        _keep_findings(path, got["findings"], judged)
     except (findings.Refused, OSError, TypeError, KeyError) as exc:
         raise Refused(f"the system reader's findings were not saved: {exc}") from exc
     _record(path, session, "system")

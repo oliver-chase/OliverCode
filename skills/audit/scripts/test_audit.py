@@ -249,14 +249,19 @@ class KeepsWhatItFinds(RunBase):
         self.assertTrue(findings.load(str(findings.ledger_path(self.target)))["everything"])
 
 
+def judged():
+    """A system reader's `judged` reply with a result for every check in findings.SYSTEM_CHECKS."""
+    return [{"check": c, "looked_at": f"{c} of the target", "found": []} for c in findings.SYSTEM_CHECKS]
+
+
 class SystemStep(RunBase):
     """The whole-target route's steps after the read, with the scripts and the app stood in for."""
 
     def setUp(self):
         super().setUp()
         (self.target / "docs" / "SYSTEM-MAP.md").write_text("MAP-TEXT")
-        self.enterContext(mock.patch.object(audit, "_cut_results", lambda target: {c: [] for c in findings.CUT_CHECKS}))
-        self.system_reply = {"code": 0, "cost_usd": 0.1, "structured": {"findings": [], "unread": []}}
+        self.enterContext(mock.patch.object(audit, "_cut_results", lambda target: {c: [] for c in findings.SCRIPT_CHECKS}))
+        self.system_reply = {"code": 0, "cost_usd": 0.1, "structured": {"findings": [], "unread": [], "judged": judged()}}
         self.enterContext(mock.patch("lib.model.run_cli", self.answer))
 
     def answer(self, prompt, *a, **k):
@@ -272,11 +277,13 @@ class SystemStep(RunBase):
         (self.target / "docs" / "PRODUCT.md").write_text("GOAL-TEXT")
         first = {**finding(), "defect": "seen by a slice"}
         self.reply = {**self.reply, "structured": {"findings": [first], "unread": []}}
-        self.system_reply = {**self.system_reply, "structured": {"findings": [{**finding(), "defect": "seen across slices"}], "unread": []}}
+        self.system_reply = {**self.system_reply, "structured": {"findings": [{**finding(), "defect": "seen across slices"}], "unread": [], "judged": judged()}}
         _, led, _ = self.run_audit()
         (prompt,) = self.system_prompts()
-        self.assertTrue(all(t in prompt for t in ("F1: seen by a slice", "MAP-TEXT", "GOAL-TEXT", "screenApp")))
+        self.assertTrue(all(t in prompt for t in ("F1: seen by a slice", "MAP-TEXT", "GOAL-TEXT", "screenApp", "references/cut.md", "usage")))
         self.assertEqual((["map", "outcome", "read", "verify", "cut", "screens", "system"], 3), (led["steps"], len(led["findings"])))
+        self.assertEqual((set(findings.SYSTEM_CHECKS), set(findings.CUT_CHECKS) - set(findings.SCRIPT_CHECKS)),
+                         (set(led["judged"]), set(led["cut_checks"]) - set(findings.SCRIPT_CHECKS)))  # every result is kept, the cut ones in their cut checks
         self.assertEqual((False, True), (led["screens"]["opened"], "screenApp" in led["screens"]["gap"]))  # no app: the reason is recorded and the audit went on
         self.assertTrue(self.prompts[-1].startswith("You are checking") and all(f["verdict"] for f in led["findings"]))
 
@@ -285,14 +292,24 @@ class SystemStep(RunBase):
         _, led, left = self.run_audit(stop=lambda: next(stops))
         self.assertEqual(([], ["b.py"], ["map", "outcome"]), (self.system_prompts(), list(left), led["steps"]))
 
-    def test_a_system_reader_that_ends_with_an_error_exits_1_and_records_nothing(self):
-        self.system_reply = {"code": 1, "structured": None}
+    def run_main(self):
+        """audit.main's exit code, the ledger and the printed text of one whole run."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = audit.main(["audit.py", "run", str(self.target), "--session", "s1"])
-        led = findings.load(str(findings.ledger_path(self.target)))
+        return code, findings.load(str(findings.ledger_path(self.target))), out.getvalue()
+
+    def test_a_reply_that_leaves_a_check_out_records_no_system_step_and_names_the_check(self):
+        self.system_reply = {**self.system_reply, "structured": {"findings": [], "unread": [], "judged": [j for j in judged() if j["check"] != "dead code"]}}
+        code, led, text = self.run_main()
+        self.assertEqual((1, False), (code, "system" in led["steps"]))
+        self.assertIn("no result for dead code", text)
+
+    def test_a_system_reader_that_ends_with_an_error_exits_1_and_records_nothing(self):
+        self.system_reply = {"code": 1, "structured": None}
+        code, led, text = self.run_main()
         self.assertEqual((1, False, True), (code, "system" in led["steps"], "screens" in led["steps"]))
-        self.assertIn("REFUSED", out.getvalue())
+        self.assertIn("REFUSED", text)
 
 
     def test_an_unattended_audit_reaches_its_report_in_each_of_the_cases_that_stopped_it(self):

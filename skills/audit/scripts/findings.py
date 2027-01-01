@@ -86,6 +86,10 @@ LENSES = {
 }
 # the lenses whose confirmed findings are cuts
 CUT_CHECKS = ("usage", "history", "same job twice", "test mass", "leftover scan", "dead code", "over-engineering")  # references/cut.md
+SCRIPT_CHECKS = ("test mass", "leftover scan")  # the two sweep.py and cut_measure.py make; the system reader answers the rest
+READER_CHECKS = tuple(c for c in CUT_CHECKS if c not in SCRIPT_CHECKS)
+SYSTEM_CHECKS = ("map", "outcome", *READER_CHECKS)  # each one answered in the system reader's `judged` reply
+SYSTEM_ROWS = 400  # the most script rows the system reader is given, the rest are counted
 CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers")
 # a confirmed finding's gate: a leaked secret is security; a cut, a deletion or a visible screen change is the owner's call
 GATE_SECURITY = re.compile(r"secret|credential|password|api key|leak", re.I)
@@ -200,6 +204,26 @@ def _cut_record(path):
         raise Refused(f"the cut record has no result for {', '.join(lack)}. Fix: add each as a list of what it found, "
                       "[] when nothing was found, and run step --step cut --from FILE.json again")
     return {c: rec[c] for c in CUT_CHECKS}
+
+
+def script_rows(led):
+    """The rows the cut pass's scripts found, the ones the system reader is given up to SYSTEM_ROWS of."""
+    return [r for c in SCRIPT_CHECKS for r in led.get("cut_checks", {}).get(c, [])]
+
+
+def judged_record(reply):
+    """The system reader's `judged` reply as {check: {looked_at, found}}. Refused naming each check it leaves out, before anything is saved."""
+    got = {j["check"]: {"looked_at": j["looked_at"], "found": j["found"]} for j in reply}
+    lack = [c for c in SYSTEM_CHECKS if c not in got]
+    if lack:
+        raise Refused(f"the system reader has no result for {', '.join(lack)}. Fix: run the audit command again, so every check is answered")
+    return got
+
+
+def judge(led, judged):
+    """Keeps the system reader's results: each check under led's `judged`, and the cut checks no script made in `cut_checks`."""
+    led["judged"] = judged
+    led["cut_checks"].update({c: judged[c]["found"] for c in READER_CHECKS})
 
 
 def _screens_record(led):
@@ -635,7 +659,17 @@ def _cut_text(led, removed):
         head += (f"Lines at the start: {led['start_lines']}. Expected once the confirmed cuts land: "
                  f"{led['start_lines'] - saved}.\n\n")
         head += "".join(f"- {c}: {'; '.join(r) if r else 'checked, nothing found'}\n" for c, r in led.get("cut_checks", {}).items()) + "\n"
+    rows = script_rows(led)
+    if len(rows) > SYSTEM_ROWS:
+        head += f"{len(rows) - SYSTEM_ROWS} of {len(rows)} script rows nobody judged: the system reader was given {SYSTEM_ROWS}.\n\n"
     return head + ("\n".join(removed) if len(removed) > 2 else "None.")
+
+
+def _judged_text(led):
+    """The system reader's map and outcome: what each looked at and what it found."""
+    judged = led.get("judged", {})
+    return "\n".join(f"- {c}: looked at {judged[c]['looked_at']}; found {'; '.join(judged[c]['found']) or 'nothing'}"
+                     for c in ("map", "outcome") if c in judged) or "No result: the system reader has not judged the map and the outcome."
 
 
 def _screens_text(record):
@@ -710,6 +744,7 @@ def report_full(led, session, target, unattended=False):
         ("Stories", "\n".join(_stories(by_issue, state)) if by_issue else "None filed."),
         ("Dropped and unproven", "\n".join([*FINDING_HEAD, *map(_finding_row, open_rows)]) if open_rows else "None."),
         ("Removed and cut", _cut_text(led, removed)),
+        ("Map and outcome", _judged_text(led)),
         *([("Screens", _screens_text(led["screens"]))] if "screens" in led else []),
         ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
                    "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"

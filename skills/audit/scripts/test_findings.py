@@ -917,6 +917,14 @@ class Pipeline(Base):
         self.assertEqual(len(posted), 2)
         self.assertTrue(all("Epic: #500\n" in t for t in posted))
 
+    def test_the_report_counts_the_script_rows_the_system_reader_was_not_given(self):
+        rows = [f"old{i}.py: 2 lines" for i in range(findings.SYSTEM_ROWS + 3)]
+        text = findings._cut_text({"route": "whole", "cut_checks": {"leftover scan": rows, "test mass": []}, "findings": []}, [])
+        self.assertIn(f"3 of {findings.SYSTEM_ROWS + 3} script rows nobody judged", text)
+        judged = {"map": {"looked_at": "the map's files", "found": ["a stale row"]}, "outcome": {"looked_at": "the live figure", "found": []}}
+        self.assertEqual("- map: looked at the map's files; found a stale row\n- outcome: looked at the live figure; found nothing",
+                         findings._judged_text({"judged": judged}))
+
     def set_steps(self, *steps):
         self.led["steps"] = list(steps)
         findings.save(self.path, self.led)
