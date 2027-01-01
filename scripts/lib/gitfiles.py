@@ -177,9 +177,9 @@ def free_branch(root: Path) -> str:
 
 
 def upstream(root: Path) -> str:
-    """The branch this checkout tracks, or origin/main when none is set (#1032)."""
+    """The branch this checkout tracks, or the default branch on origin when none is set (#1032)."""
     out = run(root, "rev-parse", "--abbrev-ref", "@{u}")
-    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "origin/main"
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else f"origin/{default_branch(root)}"
 
 
 def commits(root: Path, *revs: str) -> list[str]:

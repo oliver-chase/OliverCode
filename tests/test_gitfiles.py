@@ -50,6 +50,17 @@ class TestSealedRepo(unittest.TestCase):
             self.assertEqual(sealed, gitfiles.sealed_repo(repo), repo)
 
 
+class TestUpstreamFallback(unittest.TestCase):
+    """upstream() with no upstream set names the default branch on origin."""
+
+    def test_a_master_checkout_without_an_upstream_falls_back_to_origin_master(self):
+        repo = scratch_repo(temp_dir(self) / "repo", branch="master", files={"a.txt": "a\n"})
+        git(repo, "update-ref", "refs/remotes/origin/master", "HEAD")
+        git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+        self.assertEqual("origin/master", gitfiles.upstream(repo))
+        self.assertEqual([], gitfiles.ahead_commits(repo))
+
+
 class TestRunSeals(unittest.TestCase):
     """run(): a sealed repo's command is rewritten by model.sealed before it runs; an unsealed repo's is not (#3686)."""
 

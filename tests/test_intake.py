@@ -195,7 +195,7 @@ class TestFailedCiRun(unittest.TestCase):
         def failed(rows, runs):
             listed = [{"id": n, "event": event, "conclusion": result} for n, (event, result) in enumerate(rows)]
             gh = lambda args: mock.Mock(returncode=0, stdout=json.dumps({"workflow_runs": listed}))
-            return intake.failed_ci_run("o/r", gh, runs=runs).get("id")
+            return intake.failed_ci_run("o/r", gh, "main", runs=runs).get("id")
         for event in ("pull_request", "pull_request_target", "schedule"):
             with self.subTest(event=event):
                 self.assertIsNone(failed([(event, "failure"), ("push", "success")], 1))  # bug intake
