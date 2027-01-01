@@ -651,6 +651,10 @@ class MeasureReadback(unittest.TestCase):
         self.assertEqual("unread", cs.readback(self.CFG, 5, body, ".", self.post))
         self.assertIn("could not be read", self.posted[0])
         self.assertNotIn("Measure readback:", self.posted[0])
+        posts = []
+        run = self.search_runner([], {5: [self.posted[0]]})
+        self.assertEqual("unread", cs.readback(self.CFG, 5, body, ".", lambda a: (posts.append(a), run(a))[1]))
+        self.assertFalse([a for a in posts if any(x.startswith("body=") for x in a)])
 
 
 class LogLandedBuilder(unittest.TestCase):

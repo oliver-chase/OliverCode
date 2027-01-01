@@ -470,13 +470,17 @@ def readback_due(repo, runner, listed=(), today=None):
 
 def readback(cfg, number, body, root, runner):
     """Run #number's Measure source at `root`, post the result and return "met", "missed" or "unread". A failed read posts a retry
-    note and leaves no marker, so the next day's `readback_due` finds it due again."""
+    note once (not again while it is the newest own comment) and leaves no marker, so the next day's `readback_due` finds it due again."""
     repo = repo_name_guard.own_repo(cfg)
     kind, source, target, by = measure_line(body)
     value = read_source(kind, source, root)
     if value is None:
-        call(runner, [f"repos/{repo}/issues/{number}/comments", "-f",
-                      f"body=Measure: the {kind} `{source}` could not be read; retrying tomorrow."])
+        note = f"Measure: the {kind} `{source}` could not be read; retrying tomorrow."
+        comments, why = claims.own_comments(lambda a: runner(a[1:]), repo, number)
+        if why:
+            raise RuntimeError(" ".join(why.split()))
+        if not comments or (comments[-1].get("body") or "").strip() != note:
+            call(runner, [f"repos/{repo}/issues/{number}/comments", "-f", f"body={note}"])
         return "unread"
     met = value >= target
     comment = (f"Measure: the {kind} `{source}` read {value:g}, target {target:g} by {by}.\n\n"
