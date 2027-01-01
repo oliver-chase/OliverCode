@@ -295,7 +295,7 @@ class OpenTests(unittest.TestCase):
             found = screens.press_controls(app)
         finally:
             screens.stop_app(app)
-        self.assertEqual(sorted(d["control"] for d in found["dead"]), ["Dead", "Missing"])
+        self.assertEqual(sorted((d["screen"], d["control"]) for d in found["dead"]), [("/#gone", "Dead"), ("/#gone", "Missing"), ("/#main", "Dead")])
 
     def test_a_control_gone_before_its_press_is_named_not_pressed(self):
         def page(app, expression):  # Export is read, then gone when it is pressed; Cancel is the one left after it
