@@ -1252,6 +1252,15 @@ class NotTheStorysFailure(DrainStubs):
         with mock.patch.object(sys, "path", [str(REPO_ROOT / "skills" / "backlog" / "scripts"), *sys.path]):
             from check_story_format import check_body
             self.assertEqual([], check_body(body, files=False, fit=True, new=True))
+            (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "errorEpic": 3}))
+            with mock.patch.object(drain_io.board_api, "file_story", return_value=9) as filed, mock.patch.object(self.io, "comment"), mock.patch.object(self.io, "send_cards"):
+                self.io.file_remainder(4, "Edit CLAUDE.md to say x.")
+            self.assertEqual([], check_body(filed.call_args.args[3], files=False, fit=True, new=True))  # #3792: the blocked-part story too
+            queued = []
+            with mock.patch.object(drain_io.batch_project, "with_queue", lambda change: queued.extend(change([])[1])), mock.patch("sys.stderr") as err:
+                number = drain_io.board_api.file_story("o/r", self.repo, "t", "b", lambda args: subprocess.CompletedProcess(args, 0, '{"number": 8}', ""))
+            self.assertEqual((8, "Backlog"), (number, queued[0]["issues"][0]["fields"]["status"]))  # a faulty body is filed on Backlog with a line
+            self.assertIn("Left out line", "".join(c.args[0] for c in err.write.call_args_list))
         for carried in (issue(4, body), issue(4, f"seen: {BROKEN}")):
             self.assertEqual((None, "", [], []), self.filing(BROKEN, "", [carried]))
             self.assertEqual({4: BROKEN}, self.io.fixes)

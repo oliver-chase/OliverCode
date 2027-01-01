@@ -67,6 +67,8 @@ REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no ret
 CALL_CAP, CAP_WAIT = "gh calls in the last minute, the cap", 60  # the per-minute read cap's text, and the seconds a comment read waits for it once
 JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it
 REFUSAL = re.compile(r"Landing refused(?:, so this story waits in Backlog)?: ([\w-]+)")
+CHECKED_LINES = ("Blocked by: none.", "Existing coverage checked: the drain found no open story that carries it. Second opinion skipped: the drain wrote this with no model call.",
+                 "Fit: the smallest change that meets the scenario.")  # the parts check_body asks of a new story that the drain's own filings share
 CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has
 MET = "the work was already met"  # the run log's reason for a story closed on its builder's report
@@ -993,6 +995,7 @@ class Io:
             "```gherkin", f"Feature: Landing without RESULT {word}", "  Scenario: A story that was refused lands",
             f"    Given stories #{others[-1]} and #{n} were refused at landing with RESULT {word}",
             "    When a story with the same change is landed", f"    Then the landing does not refuse it with RESULT {word}", "```", "",
+            *CHECKED_LINES, "Repeatable: yes, for each landing refusal that stops two stories.", "Left out: fixing other refusals, because only this one holds these stories.", "",
             "Priority: P0. Size: S. Work type: Story.", f"Files area: {', '.join(area)}", *([f"Epic: #{epic}"] if epic else [])])
         if number := board_api.file_story(
                 self.slug, self.repo, f"Fix the repeated landing refusal: RESULT {word}", body,
@@ -1010,6 +1013,7 @@ class Io:
             f"**As the owner**, I want the blocked part of #{n} applied, so that its change is whole.", "",
             "```gherkin", f"Feature: Finishing #{n}", "  Scenario: The blocked part is applied",
             f"    Given #{n} landed without the part above", "    When the owner applies it", f"    Then the change of #{n} is whole", "```", "",
+            *CHECKED_LINES, "Repeatable: yes, for each landed story that leaves a part only the owner can apply.", "Left out: applying the part by a builder, because only the owner can.", "",
             "Priority: P0. Size: S. Work type: Story.", *([f"Epic: #{epic}"] if epic else [])])
         if number := board_api.file_story(self.slug, self.repo, f"Apply the blocked part of story #{n}", body, lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
             self.send_cards()

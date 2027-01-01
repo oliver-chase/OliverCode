@@ -1666,6 +1666,8 @@ class LandingDrought(DrainStubs):
                     self.assertEqual(bool(epic), "Epic:" in body)
                     self.assertEqual(["scripts/lib/cmd_land.py", "tests/test_land.py"], drain_io.intake.files_area(body))  # neither refused story names a file, so the landing code is named
                     self.assertIn("Scenario:", body)
+                    from check_story_format import check_body  # noqa: PLC0415
+                    self.assertEqual([] if epic else ["Epic link"], [part for part, _ in check_body(body, new=True, fit=True)])
                     self.assertRegex(body, r"(?m)^Priority: P0\. Size: S\.")
 
     def test_validate_failed_is_the_stories_own_result_so_two_refusals_file_no_p0(self):
