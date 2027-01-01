@@ -1172,7 +1172,7 @@ class StoppedRun(Patched):
         self.assertEqual([], io.released)
         reader = drain_io.Io(Path("/x"), "o/r")
         self.assertTrue(reader.claimed({"number": 7}))
-        with mock.patch.object(cmd_drain.time, "time", return_value=now + claims.log_action.CLAIM_HOURS * 3600 + 1):
+        with mock.patch.object(cmd_drain.time, "time", return_value=now + claims.CLAIM_HOURS * 3600 + 1):
             self.assertFalse(reader.claimed({"number": 7}))
 
 class EndTime(DrainStubs):

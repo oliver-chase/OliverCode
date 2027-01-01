@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from lib import gh_budget, open_issues, repo_gates
+from lib.claims import CLAIM_HOURS, read_claims
 from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir
 from lib import gitfiles, repo_state, saved_state
 from lib.gitfiles import is_worktree
@@ -365,10 +366,8 @@ def held_reason(wt: Worktree) -> str:
 
 def _claimed(number: str) -> bool:
     """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by claims."""
-    from lib import claims  # noqa: PLC0415 -- claims loads log_action, which reaches this module at import, so a top import is circular
-    from log_action import CLAIM_HOURS  # noqa: PLC0415
     now = time.time()
-    return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600 for key, v in claims.read_claims().items())
+    return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600 for key, v in read_claims().items())
 
 
 def runs_olivercode(path: Path) -> bool:

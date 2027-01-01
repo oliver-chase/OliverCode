@@ -838,7 +838,7 @@ class RunnerWrites(unittest.TestCase):
         with queued_stories():
             self.io.claim(7)
         self.assertEqual(1, len(recorded_writes(self.home)))
-        self.io.refresh_claims(now=time.time() + drain_io.log_action.CLAIM_HOURS * 3600)
+        self.io.refresh_claims(now=time.time() + drain_io.claims.CLAIM_HOURS * 3600)
         self.assertEqual(2, len(recorded_writes(self.home)))
         io = self.io
 

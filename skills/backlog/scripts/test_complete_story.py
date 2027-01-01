@@ -623,7 +623,7 @@ class MeasureReadback(unittest.TestCase):
 
     def test_readback_due_skips_an_issue_an_outsider_closed(self):
         """#3369: a self-closed issue with a crafted Measure line never reaches `readback`'s shell command, matching
-        close_epics's own own_people gate (log_action.own_people, OWN_PEOPLE)."""
+        close_epics's own own_people gate (claims.own_people, OWN_PEOPLE)."""
         due = [{"number": 8, "body": "Measure: command `touch /tmp/pwned` >= 0 by 2026-01-01", "author_association": "NONE"}]
         found = cs.readback_due("o/r", self.search_runner(due, {}), ["touch /tmp/pwned"], today="2026-06-01")
         self.assertEqual([], found)

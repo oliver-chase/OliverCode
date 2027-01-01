@@ -144,7 +144,7 @@ class LogAction(unittest.TestCase):
         code = la.main(BUILDER_ARGS, runner=Recorder(), out=out, err=err, pushed=lambda c, r: None, names_story=lambda c, s, r: "commit abc1234 does not name #5 in its message")
         self.assertEqual(2, code)
         self.assertIn("does not name #5", err.getvalue())
-        code, _, err = run(["--repo", "o/r", "--story", "5", "--check-claim", "--role", "builder"], Recorder())
+        code, _, err = run(["--repo", "o/r", "--story", "5", "--check-claim", "--agent", "b"], Recorder())
         self.assertEqual(2, code)
         self.assertIn("--check-claim takes only --story", err)
 
@@ -168,7 +168,7 @@ class LogAction(unittest.TestCase):
         claim_with_commit = ["--repo", "o/r", "--story", "9", "--check-claim",
                               "--commit", "abc1234"]
         claim_with_result = ["--repo", "o/r", "--story", "9", "--check-claim", "--result", "ok"]
-        claim_with_log_agent = ["--repo", "o/r", "--story", "9", "--check-claim", "--role", "builder", "--agent-from-commit"]
+        claim_with_log_agent = ["--repo", "o/r", "--story", "9", "--check-claim", "--agent-from-commit"]
         for argv in (bad_commit, no_repo, claim_with_agent, claim_with_commit, claim_with_result, claim_with_log_agent):
             with self.subTest(argv=argv):
                 self.assertEqual(2, run(argv, rec)[0])

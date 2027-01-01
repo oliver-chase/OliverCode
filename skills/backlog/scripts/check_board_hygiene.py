@@ -11,16 +11,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from lib import cli  # noqa: E402
 
 cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 import check_kanban_baseline as kanban  # noqa: E402
-import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
 import complete_story as cs  # noqa: E402
-from lib import backlog_setup, claims, gh_budget  # noqa: E402
+from lib import backlog_setup, board_mirror, claims, gh_budget  # noqa: E402
 from lib.repo_name_guard import own_repo  # noqa: E402  the shared OWNER/NAME builder
 from log_action import gh_api, write_refusal  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402

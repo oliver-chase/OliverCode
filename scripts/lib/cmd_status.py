@@ -8,19 +8,15 @@ import json
 import re
 import shlex
 import subprocess
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from lib import agent_loop, cmd_owner, failure_log, figures, intake, limits, local_config, open_issues, owner_queue, run_lock, saved_state
-from lib.claims import read_claims
+from lib.claims import CLAIM_HOURS, read_claims
 from lib.drain_io import DROUGHT
 from lib.local_config import OC_ROOT
 from lib.status_rows import CLEAN_STOPS, kept_file_lines, kept_rows, safe, story_rows, tag_repos
-
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
-import log_action  # noqa: E402
 
 STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-log row newer than this is reported as stalled
 SHARED_SECONDS = 25  # a `where --json` answer is reused by every session for this long; a Stop asks with --fresh
@@ -30,7 +26,7 @@ def claims(now: float, slug: str = "") -> dict:
     """The dispatch claims younger than the claim window, by story key 'owner/repo#N', each with its agent and its time, of SLUG's repo or of every repo
     with no slug."""
     held = read_claims()
-    limit = log_action.CLAIM_HOURS * 3600
+    limit = CLAIM_HOURS * 3600
     return {key: mine for key, mine in held.items() if isinstance(mine, dict) and now - float(mine.get("at", 0)) < limit
             and (not slug or key.rsplit("#", 1)[0] == slug)}
 
@@ -549,7 +545,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
         progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
                        + [figures.epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
-            clears = datetime.fromtimestamp(float(mine.get("at", 0)) + log_action.CLAIM_HOURS * 3600, timezone.utc)
+            clears = datetime.fromtimestamp(float(mine.get("at", 0)) + CLAIM_HOURS * 3600, timezone.utc)
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
         elif (now - progress) / 60 <= STALL_MINUTES:
             lines.append(building_line(n, repo, float(mine.get("at", 0)), rows, now))

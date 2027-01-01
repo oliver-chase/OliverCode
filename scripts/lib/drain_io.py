@@ -1063,7 +1063,7 @@ class Io:
 
     def claim_body(self, now: float) -> str:
         """The claim comment for time `now`."""
-        return log_action.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
+        return claims.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
 
     def refresh_claims(self, now: float | None = None) -> None:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
@@ -1074,7 +1074,7 @@ class Io:
                 if n not in self.claimed_at:  # released since the list was taken
                     continue
                 claims.write(self.slug, n, now, self.agent)
-            if now - posted < log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
+            if now - posted < claims.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
             log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
             self.claimed_at[n] = now

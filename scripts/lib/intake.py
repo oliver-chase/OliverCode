@@ -7,12 +7,12 @@ import hashlib
 import json
 import os
 import re
-import sys
 import time
 from pathlib import Path
 
 from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, status_rows
 from lib.board_api import epic_of, file_story
+from lib.claims import own_people
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT, backlog_config
 
@@ -342,8 +342,6 @@ def public_text(text: str, limit: int) -> str:
 
 def covering_base(line: str, issues: list[dict]) -> list[int]:
     """The open stories by the repo's own people that carry a failing base's LINE, or the mark of the story filed for it."""
-    sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
-    from log_action import own_people  # noqa: PLC0415
     mark = signature("base", line)
     return [i["number"] for i in issues if own_people(i) and any(found in f"{i.get('title')}\n{i.get('body')}" for found in (line, mark))]
 

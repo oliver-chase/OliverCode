@@ -8,7 +8,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import quiet, started
 from lib import maintain, outsiders, owner_queue
-from log_action import gh_budget  # the module the one gh runner reads its hold from
+from lib import gh_budget  # the module the one gh runner reads its hold from
 
 
 def when(days):

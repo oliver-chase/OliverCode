@@ -27,7 +27,7 @@ from check_story_format import READBACK_MEASURE  # noqa: E402  the one Measure f
 import log_action  # noqa: E402
 from board_grooming import parse_action  # noqa: E402  one reader of action comments
 from live_check import installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate
-from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
+from log_action import commit_pushed, gh_api, write_refusal  # noqa: E402  one gh runner and write rule for the backlog scripts
 
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
         "itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}} "
@@ -367,7 +367,7 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
         print(f"complete_story: the epics of {repo} were not checked: {exc}", file=err)
         return []
     named = {i["number"]: {int(n) for slug, n in EPIC_REF.findall(i.get("body") or "") if slug.lower() in ("", repo.lower())} for i in issues}
-    epics = [i for i in issues if is_epic(i) and own_people(i) and not owner_gated(i)]
+    epics = [i for i in issues if is_epic(i) and claims.own_people(i) and not owner_gated(i)]
     closed, judged = [], set()
     while True:  # one more pass after each that closed an epic, since that may finish its parent
         before = len(closed)
@@ -451,7 +451,7 @@ def readback_due(repo, runner, listed=(), today=None):
             continue
         row = json.loads(line)
         number, body = row["number"], row["body"]
-        if not own_people(row):
+        if not claims.own_people(row):
             continue
         measure = measure_line(body)
         if not measure or measure[3] > today:

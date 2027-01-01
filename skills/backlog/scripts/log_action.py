@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Record an agent action on its story as an issue comment.
-Usage: log_action.py (--config CONFIG | --repo OWNER/NAME) --story N (--check-claim | (--agent NAME | --agent-from-commit) --role builder --commit HASH --files N --result TEXT) [--dry-run]; exits 2 on a bad argument or commit, 1 on a refusal or failed post.
+Usage: log_action.py (--config CONFIG | --repo OWNER/NAME) --story N (--check-claim | (--agent NAME | --agent-from-commit) [--role builder] --commit HASH --files N --result TEXT) [--dry-run]; exits 2 on a bad argument or commit, 1 on a refusal or failed post.
 """
 import argparse
 import datetime
@@ -16,12 +16,9 @@ from lib import cli  # noqa: E402
 
 cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 
-from lib import agent_loop, backlog_setup, gh_budget, gitfiles, repo_name_guard  # noqa: E402
+from lib import agent_loop, backlog_setup, claims, gh_budget, gitfiles, repo_name_guard  # noqa: E402
 from live_check import patch_landed  # noqa: E402
 
-ROLES = ("builder",)
-CLAIM_HOURS = 2
-OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 
@@ -88,11 +85,6 @@ def commit_names_story(commit, story, root=None):
     return None
 
 
-def own_people(row):
-    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build, or hold or free a claim."""
-    return row.get("author_association") in OWN_PEOPLE
-
-
 def build_comment(agent, role, commit, files, result):
     """The comment text. One fact per line, so the story reads as a log."""
     return "\n".join([
@@ -104,47 +96,13 @@ def build_comment(agent, role, commit, files, result):
         f"- Result: {result}",
     ])
 
-def build_claim(agent, now):
-    """The claim comment: the session name and a UTC timestamp."""
-    return f"Claim\n- Session: {agent}\n- Time: {now.strftime('%Y-%m-%dT%H:%M:%SZ')}"
-
-
-def _parse_time(text):
-    try:
-        return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-    except ValueError:
-        return None
-
-
-def _expired(claimed_at, now):
-    """True when a claim time is CLAIM_HOURS or more before `now`, or cannot be read (a claim with no readable time holds nothing)."""
-    at = _parse_time(claimed_at)
-    return at is None or now - at >= datetime.timedelta(hours=CLAIM_HOURS)
-
-
 def claim_status(repo, story, runner=gh_api, now=None):
     """'claimed by NAME at TIME' for a claim under two hours old with no later commit comment by the repo's own people, else 'free'. Raises RuntimeError."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
     done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body, author_association}"])
     if done.returncode != 0:
         raise RuntimeError((done.stderr or "gh api failed").strip())
-    claim = None
-    for line in done.stdout.splitlines():
-        row = json.loads(line) if line.strip() else {}
-        if not own_people(row):
-            continue
-        body = row["body"]
-        m = re.match(r"Claim\n- Session: (.+)\n- Time: (\S+)$", body)
-        if m:
-            if claim is None or claim[0] == m.group(1) or _expired(claim[1], _parse_time(m.group(2)) or now):
-                claim = (m.group(1), m.group(2))  # the earliest live claim stands; its own session refreshes it and a dead one is replaced
-        elif claim and body.startswith("Claim released\n"):
-            claim = None
-        elif claim and re.search(r"^- Commit: [0-9a-f]{7,40}$", body, re.M):
-            claim = None
-    if claim and not _expired(claim[1], now):
-        return f"claimed by {claim[0]} at {claim[1]}"
-    return "free"
+    rows = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+    return claims.claim_from_rows(rows, now or datetime.datetime.now(datetime.timezone.utc))
 
 
 def post_comment(repo, story, body, runner=gh_api):
@@ -167,18 +125,18 @@ def parse_args(argv):
     p.add_argument("--repo", help="OWNER/NAME, when no config is given")
     p.add_argument("--story", type=int, help="the story's issue number")
     p.add_argument("--agent", help="the agent's name")
-    p.add_argument("--role", choices=ROLES)
+    p.add_argument("--role", choices=("builder",), default="builder", help="the only role; builder is the default")
     p.add_argument("--commit", help="the commit hash, or the hash the work ended on")
     p.add_argument("--files", type=int, help="number of files changed")
     p.add_argument("--result", help="what the action produced, in one line")
-    p.add_argument("--agent-from-commit", action="store_true", help="builder only: agent = --commit's author")
+    p.add_argument("--agent-from-commit", action="store_true", help="agent = --commit's author")
     p.add_argument("--check-claim", action="store_true", help="print 'claimed by NAME at TIME' or 'free' for --story")
     p.add_argument("--dry-run", action="store_true", help="print the comment and post nothing")
     args = p.parse_args(argv)
     if args.check_claim:
         need = ["story"]
     else:
-        need = ["commit", "files", "story", "role", "result"] + ([] if args.agent_from_commit else ["agent"])
+        need = ["commit", "files", "story", "result"] + ([] if args.agent_from_commit else ["agent"])
     for name in need:
         if getattr(args, name) is None:
             p.error(f"the following arguments are required: --{name}")
@@ -209,7 +167,7 @@ def check_args(args, git, pushed, names_story):
     root = Path(args.config).resolve().parent.parent if args.config else None  # config: <repo>/docs
     if not args.check_claim and not HASH.match(args.commit):
         problems.append(f"--commit {args.commit!r} is not a commit hash (7 to 40 hex characters)")
-    if args.role == "builder" and not args.dry_run and HASH.match(args.commit or ""):
+    if not args.check_claim and not args.dry_run and HASH.match(args.commit or ""):
         reason = pushed(args.commit, root)
         if reason:
             problems.append(reason)
@@ -221,13 +179,13 @@ def check_args(args, git, pushed, names_story):
         problems.append("--files cannot be negative")
     agent = args.agent
     if args.agent_from_commit:
-        if args.role != "builder" or args.agent:
-            problems.append("--agent-from-commit needs --role builder and no --agent")
+        if args.agent:
+            problems.append("--agent-from-commit takes no --agent")
         elif HASH.match(args.commit or ""):
             agent = git(args.commit, root)
             if not agent:
                 problems.append(f"git found no author for commit {args.commit}")
-    if args.check_claim and (args.role or args.agent or args.commit or args.result):
+    if args.check_claim and (args.agent or args.agent_from_commit or args.commit or args.result):
         problems.append("--check-claim takes only --story")
     if args.result is not None and ("\n" in args.result or not args.result.strip()):
         problems.append("--result must be one non-empty line")
