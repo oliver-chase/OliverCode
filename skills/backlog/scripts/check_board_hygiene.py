@@ -101,11 +101,11 @@ def check_required_fields(items, config, open_statuses=REQUIRED_STATUSES):
 
 
 def status_drift(items, states, repo, finished):
-    """The one drift rule: [(issue number, "close" | "reopen" | "add")] for a repo's cards against its issue states.
+    """The one drift rule: [(issue number, "close" | "reopen" | "add", card or None)] for a repo's cards against its issue states.
     A closed issue's card not at `finished` closes, an open issue's card at `finished` reopens, an open issue with no card is added."""
-    cards = {c["number"]: i.get("status") for i in items if (c := i.get("content") or {}).get("number") and (c.get("repository") or repo) == repo}
-    return [(n, "close" if s == "CLOSED" else "reopen" if n in cards else "add") for n, s in sorted(states.items())
-            if (s == "CLOSED" and n in cards and cards[n] != finished) or (s == "OPEN" and (n not in cards or cards[n] == finished))]
+    cards = {c["number"]: i for i in items if (c := i.get("content") or {}).get("number") and (c.get("repository") or repo) == repo}
+    return [(n, "close" if s == "CLOSED" else "reopen" if n in cards else "add", cards.get(n)) for n, s in sorted(states.items())
+            if (s == "CLOSED" and n in cards and cards[n].get("status") != finished) or (s == "OPEN" and (n not in cards or cards[n].get("status") == finished))]
 
 
 def check_status_drift(items, config, finished="Complete"):
@@ -125,11 +125,9 @@ def check_status_drift(items, config, finished="Complete"):
                 sys.exit(f"{repo} returned {len(issues)} issues, the list limit, so status drift may be cut short. "
                          "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
         by_number = {x["number"]: x for x in issues}
-        cards = {(i.get("content") or {}).get("number"): i for i in items if (i.get("content") or {}).get("repository") == repo}
         own = repo.lower() == own_repo(config).lower()  # only the config's own repo is expected to be fully on this board
-        for n, kind in status_drift(items, {n: x["state"] for n, x in by_number.items()}, repo, finished):
+        for n, kind, c in status_drift(items, {n: x["state"] for n, x in by_number.items()}, repo, finished):
             if kind != "add":
-                c = cards[n]
                 problems.append(f"{repo}#{n} \"{c['content'].get('title', '')[:50]}\": board {c.get('status')}, issue {by_number[n]['state']}")
             elif own:
                 problems.append(f"{repo}#{n} \"{by_number[n]['title'][:50]}\": open issue not on the board")

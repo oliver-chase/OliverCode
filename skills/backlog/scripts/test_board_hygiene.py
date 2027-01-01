@@ -73,6 +73,8 @@ class Drift(unittest.TestCase):
         problems = bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], CONFIG)
         self.assertEqual(3, len(problems))
         self.assertEqual(3, len(bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], dict(CONFIG, repoOwner=CONFIG["repoOwner"].upper(), repoName=CONFIG["repoName"].upper()))), "case does not hide the repo")
+        no_repo = {"content": {"number": 1, "title": "t"}, "status": "In Progress"}  # a card with no repository counts as the config's own repo
+        self.assertEqual(3, len(bh.check_status_drift([no_repo, item(2, "Complete")], CONFIG)))
 
     def test_a_board_with_no_card_of_the_own_repo_still_lists_its_open_issues(self):
         elsewhere = item(1, "Backlog")
