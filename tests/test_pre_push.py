@@ -87,6 +87,19 @@ class PrePush(unittest.TestCase):
         done = subprocess.run([str(hook), "origin", str(self.remote)], cwd=self.work, env=env, input=lines, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr
 
+    def plant(self, path, body="touch ran"):
+        """Write an executable launcher that runs BODY, the file the push must never take for a launcher."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\nexit 0\n")
+        path.chmod(0o755)
+
+    def launcher_run(self, sha, **env):
+        """Push SHA through the hook with no launcher setting, and with a home that holds no install record unless the test adds one."""
+        home = self.tmp / "home"
+        home.mkdir(exist_ok=True)
+        defaults = {"OLIVERCODE_LAUNCHER": None, "HOME": str(home), "OLIVERCODE_HOME": str(home), "PATH": "/usr/bin:/bin"}
+        return self.run_hook(MAIN.format(sha=sha) + sha + "\n", **{**defaults, **env})
+
     def test_each_ref_line_gets_its_verdict(self):
         for commits, line, env, code, words in HOOK_ROWS:
             with self.subTest(line=line, commits=commits):
@@ -106,7 +119,6 @@ class PrePush(unittest.TestCase):
                     (self.assertNotIn if word.startswith("!") else self.assertIn)(word.lstrip("!"), out)
 
     def test_the_launcher_is_never_taken_from_the_repo_being_pushed(self):
-        home = self.tmp / "home"
         # With no install record and no launcher setting, the repo's own scripts/validate.sh speaks for the push.
         base = self.git("rev-parse", "HEAD").stdout.strip()
         for code, validate, dirty, pushed, words in ((0, "exit 0", False, None, ["checking", "Gate 5 passed"]),
@@ -116,10 +128,7 @@ class PrePush(unittest.TestCase):
                                                       (1, None, False, None, ["no scripts/validate.sh"])):
             with self.subTest(validate=validate, dirty=dirty, pushed=pushed):
                 self.setUp()
-                planted = self.work / "scripts" / "olivercode"
-                planted.parent.mkdir(exist_ok=True)
-                planted.write_text("#!/bin/sh\ntouch ran\nexit 0\n")
-                planted.chmod(0o755)
+                self.plant(self.work / "scripts" / "olivercode")
                 if validate:
                     (self.work / "scripts" / "validate.sh").write_text(f"echo checking\n{validate}\n")
                 self.git("add", "scripts")
@@ -127,44 +136,34 @@ class PrePush(unittest.TestCase):
                 if dirty:
                     (self.work / "a.txt").write_text("changed\n")
                 sha = pushed or self.git("rev-parse", "HEAD").stdout.strip()
-                home.mkdir(exist_ok=True)
-                got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
-                                         HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
+                got, out = self.launcher_run(sha)
                 self.assertEqual(code, got, out)
                 for word in words:
                     self.assertIn(word, out)
                 self.assertFalse((self.work / "ran").exists())
-        self.setUp()
-        planted = self.work / "scripts" / "olivercode"
-        planted.parent.mkdir(exist_ok=True)
-        planted.write_text("#!/bin/sh\ntouch ran\nexit 0\n")
-        planted.chmod(0o755)
-        (home / ".claude").mkdir(parents=True, exist_ok=True)
-        (home / ".claude" / ".olivercode-install.json").write_text("{}")
-        sha = self.git("rev-parse", "HEAD").stdout.strip()
-        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
-                                 HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
-        self.assertEqual(1, got, out)
-        self.assertIn("PUSH BLOCKED: the launcher is missing.", out)
-        self.assertFalse((self.work / "ran").exists())
-        # A launcher setting that points nowhere is refused the same way.
-        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin",
-                                 OLIVERCODE_LAUNCHER=str(self.tmp / "none"))
-        self.assertEqual(1, got, out)
-        self.assertIn("export OLIVERCODE_LAUNCHER", out)
-        # A linked CLAUDE.md still names the launcher, and the hook runs that one.
-        install = self.tmp / "install"
-        (install / "scripts").mkdir(parents=True)
-        linked = install / "scripts" / "olivercode"
-        linked.write_text(f"#!/bin/sh\ntouch {install}/used\nexit 0\n")
-        linked.chmod(0o755)
-        (home / ".claude").mkdir(exist_ok=True)
-        (home / ".claude" / "CLAUDE.md").symlink_to(install / "CLAUDE.md")
-        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
-                                 HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
-        self.assertEqual(0, got, out)
-        self.assertTrue((install / "used").exists())
-        self.assertFalse((self.work / "ran").exists())
+        # Each tail scenario starts from a fresh setUp, so one failure cannot hide the next.
+        for name, record, nowhere, linked, code, words in (
+                ("an install record and no launcher", True, False, False, 1, ["PUSH BLOCKED: the launcher is missing."]),
+                ("a launcher setting that points nowhere", False, True, False, 1, ["export OLIVERCODE_LAUNCHER"]),
+                ("a linked CLAUDE.md", False, False, True, 0, [])):
+            with self.subTest(name):
+                self.setUp()
+                self.plant(self.work / "scripts" / "olivercode")
+                home = self.tmp / "home"
+                (home / ".claude").mkdir(parents=True)
+                if record:
+                    (home / ".claude" / ".olivercode-install.json").write_text("{}")
+                install = self.tmp / "install"
+                if linked:
+                    self.plant(install / "scripts" / "olivercode", f"touch {install}/used")
+                    (home / ".claude" / "CLAUDE.md").symlink_to(install / "CLAUDE.md")
+                env = {"OLIVERCODE_LAUNCHER": str(self.tmp / "none")} if nowhere else {}
+                got, out = self.launcher_run(self.git("rev-parse", "HEAD").stdout.strip(), **env)
+                self.assertEqual(code, got, out)
+                for word in words:
+                    self.assertIn(word, out)
+                self.assertEqual(linked, (install / "used").exists())
+                self.assertFalse((self.work / "ran").exists())
 
     def test_a_real_push_of_a_refspec_to_a_work_branch_is_refused(self):
         self.commit("w.txt", "w\n")
