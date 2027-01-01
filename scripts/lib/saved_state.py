@@ -79,7 +79,6 @@ FILES: dict[str, Row] = {
     **_rows("object", "findings.start", "none, a finished audit's record kept under its date", "audits/*/AUDIT-FINDINGS-*.json"),
     **_rows("folder", "audit", "30 days", "audits/sessions/*", days=30),
     **_rows("owner", "the owner", "none", "fleet/repo-profiles.json", "skills/*"),
-    **_rows("folder", "no code writes it", "none", "adopt/*"),
     **_rows("text", "failure_log.locked", "none", "*.lock"),
 }
 

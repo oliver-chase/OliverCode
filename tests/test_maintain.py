@@ -1346,11 +1346,10 @@ class TestStateFolder(Base):
             self.assertIsInstance(maintain_state.check_state(False, self.home, self.LIMITS), list)
 
 
-    def test_output_of_a_removed_job_is_removed_and_a_retired_name_is_not_named(self):
+    def test_output_of_a_removed_job_is_removed(self):
         dead = self.home / "idle-sessions.out"
-        retired = [self.home / name for name in ("burndown.json", "work-map-state.json", "city.html", "city-github.json")]
         live = self.home / "maintain.out"
-        for path in [dead, *retired, live]:
+        for path in [dead, live]:
             path.write_text("x")
         self.assertFalse(maintain_state.check_state(False, self.home, self.LIMITS)[0].fixed)
         self.assertTrue(dead.exists())
@@ -1358,7 +1357,7 @@ class TestStateFolder(Base):
         self.assertIn("output file(s)", found[0].text)
         self.assertTrue(found[0].fixed)
         self.assertFalse(dead.exists())
-        self.assertTrue(all(p.exists() for p in [*retired, live]))  # no retired name is named or removed
+        self.assertTrue(live.exists())
 
     def test_old_markers_and_dead_files_are_named_by_a_check_and_removed_and_counted_by_fix(self):
         old = self.home / "owner-shown-400"  # a root-level marker that an old install may hold
@@ -1366,8 +1365,7 @@ class TestStateFolder(Base):
         old.write_text("x")
         digest.write_text("x")
         (self.home / "marks").mkdir()
-        retired = [self.home / name for name in ("hook-fires", "long-thread-s1", "validate-runs.jsonl", "validate-timings.json")]  # no code writes these now
-        kept = [*retired, self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
+        kept = [self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
         for path in kept:
             path.write_text("x")
         found = maintain_state.check_state(False, self.home, self.LIMITS)

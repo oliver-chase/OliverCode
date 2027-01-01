@@ -37,10 +37,8 @@ TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.jso
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
-# The steps whose owner lines a run with --fix may close, besides health, which counts when it ran, and suite, which no longer runs, so a leftover line of it closes.
-# The last five no longer run either, so a leftover line of each closes too.
-STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced",
-         "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
+# The steps whose owner lines a run with --fix may close, besides health, which counts when it ran.
+STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced", "placement", "docs", "hooks")
 # run only on this machine's own config
 MACHINE_STEPS = ("checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
                  "temp sweep", "backups", "update", "waiting")
@@ -765,7 +763,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     if start:  # last, so the steps above ran on one version of the code
         problems += check_update(start)
     if fix:
-        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), "suite", *(("test growth",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("test growth",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 

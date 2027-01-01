@@ -77,9 +77,6 @@ class TestOwnerLines(Base):
             self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in owner_queue.open_items()])
             self.daily()
             self.assertEqual([], self.lines(), step)
-        owner_queue.add("maintain", "maintain suite: the removed clean-clone suite failed", decision="permission")
-        self.daily()  # suite no longer runs, so a leftover line of it closes
-        self.assertEqual([], self.lines())
         before = owner_queue.path().read_text()
         self.daily()
         self.assertEqual(before, owner_queue.path().read_text())
