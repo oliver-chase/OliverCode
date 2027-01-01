@@ -301,7 +301,17 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             return io.keep_open(n, "environment", "none", f"Drain blocked: the audit batches could not be listed: {exc}"), 0
         findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
         if any(texts) or unread or n not in findings:
-            note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:brief.EXCERPT_CHARS]
+            reports = [t for t in texts if t]
+            body = "\n\n".join(reports)
+            if len(body) > brief.EXCERPT_CHARS:  # a brief cannot carry them, so the whole reports are saved and the builder reads the file
+                saved = failure_log.home() / "audits" / io.repo.name / "runs" / f"story-{n}-reports.md"
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                failure_log.write_private(saved, body)
+                where = f"{len(reports)} reader reports ({len(body)} characters) are saved whole in {saved}"
+                io.comment(n, f"Audit {where}.")
+                note = f"Reader findings from the runner's waves: {where}. Read that file in full and report every finding in it."
+            else:
+                note = "Reader findings from the runner's waves:\n\n" + body
             note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
             if unread:
                 io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")

@@ -695,8 +695,8 @@ class Io:
     def read_waves(self, worktree: Path) -> tuple[list[str], list[str]]:
         """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start: the pending files split with audit_ledger.py --batches, one `sonnet` reader per batch, as many at once as load_guard.py allows.
         shortcut: a refused load stops the waves instead of waiting five minutes, a later drain reads the rest."""
-        def tool(script: str, *args: str) -> subprocess.CompletedProcess:
-            return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True)
+        def tool(script: str, *args: str) -> subprocess.CompletedProcess:  # run in the story's worktree, so the ledger is written there and the checkout the drain started from stays clean
+            return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True, cwd=worktree)
         batches, cur = [], []
         listed = tool("audit_ledger.py", str(worktree), "--batches", "3000")
         if listed.returncode:

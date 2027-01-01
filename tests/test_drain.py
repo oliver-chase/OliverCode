@@ -864,6 +864,20 @@ class DrainCase(Patched):
         self.assertEqual(([], [1]), (io.started, [n for n, _ in io.comments]))
         self.assertIn("ledger unreadable", io.comments[0][1])
 
+    def test_the_readers_mark_the_story_worktree_and_leave_the_checkout_the_drain_started_from_unchanged(self):
+        root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n"})
+        wt = temp_dir(self) / "story"
+        git(root, "worktree", "add", "-q", "-b", "story", str(wt))
+        io, real = drain_io.Io(root, "o/r"), subprocess.run
+        with mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: {"code": 0, "text": "ok\nUnread: none"}), \
+                mock.patch.object(drain_io, "AUDIT_SCRIPTS", REPO_ROOT / "skills" / "audit" / "scripts"), \
+                mock.patch.object(drain_io.subprocess, "run", lambda argv, **kw: mock.Mock(returncode=0, stdout="readers: 1") if Path(argv[1]).name == "load_guard.py" else real(argv, **kw)):
+            _, unread = io.read_waves(wt)
+        self.assertEqual([], unread)
+        self.assertIn("a.py", (wt / "docs" / "AUDITED.txt").read_text())
+        self.assertFalse((root / "docs" / "AUDITED.txt").exists())
+        self.assertEqual("", git(root, "status", "--porcelain").stdout)
+
     def test_a_policy_stopped_builder_is_not_restarted_and_the_owner_hears_once(self):
         stop = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "scripts/lib/x.py:4 owner identifier", "file": "scripts/lib/x.py"}
         io = FakeIo([issue(1)], builds={1: [{"done": False, "no_commit": True, "reason": "commit refused"}]}, stops={1: stop})
