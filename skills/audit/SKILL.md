@@ -66,6 +66,8 @@ Fix nothing during the audit itself. The exceptions: the whole-target route's Fi
 
 ## The report
 
+In a drain the runner saves each `Found:` line a reader returns on the findings list (`olivercode found list`) before it marks the reader's files read, and a chat files them.
+
 Every route ends in one command, `python3 $OC/skills/audit/scripts/findings.py LEDGER report --full --session S --target T`, which writes the report from the ledger, so it cannot disagree with the findings. It prints:
 
 1. **Summary.** The findings, stories, dropped and unproven counts, unread files, and what was checked when nothing was found

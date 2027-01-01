@@ -235,8 +235,15 @@ class TestSessionCheck(RepoCase):
             self.assertIn("Finding #3 was saved by a build of o/r #7: build found this", " ".join(session.notes(self.repo, self.claude)))
             with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):  # a builder would report it again as its own
                 self.assertNotIn("Finding #", " ".join(session.notes(self.repo, self.claude)))
-        cmd_found.command_found(["done", "1", "--reason", "no story needed"])
-        cmd_found.command_found(["done", "3", "--reason", "no story needed"])
+        for n in range(38):
+            cmd_found.save(f"audit found {n}", repo="o/r", story=9)  # an audit's 38 findings print one line
+        with mock.patch.object(session, "checkout_notes", return_value=[]):
+            text = " ".join(session.notes(self.repo, self.claude))
+        self.assertIn("38 findings were saved by a build of o/r #9", text)
+        self.assertIn("olivercode found list", text)
+        self.assertNotIn("audit found 5", text)
+        for n in [1, 3, *range(4, 42)]:
+            cmd_found.command_found(["done", str(n), "--reason", "no story needed"])
         with mock.patch.object(session, "checkout_notes", return_value=[]):
             text = " ".join(session.notes(self.repo, self.claude))
         self.assertNotIn("Finding #1", text)

@@ -63,6 +63,7 @@ def notify(text: str) -> None:
 
 
 AUDIT_SCRIPTS = OC_ROOT / "skills" / "audit" / "scripts"
+FOUND_LINE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Found:", re.I | re.M)  # a reader's findings line: each finding, or `Found: none`
 UNREAD = re.compile(r"^Unread:\s*(.*)$", re.I | re.M)  # the last line of a reader's reply: `Unread: none` or the files it did not finish
 HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back
 FINDING = "\n\nFinding:\n"
@@ -692,8 +693,9 @@ class Io:
                 finding = body.partition(FINDING)[2]
         return finding
 
-    def read_waves(self, worktree: Path) -> tuple[list[str], list[str]]:
+    def read_waves(self, worktree: Path, keep=lambda text: None) -> tuple[list[str], list[str]]:
         """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start: the pending files split with audit_ledger.py --batches, one `sonnet` reader per batch, as many at once as load_guard.py allows.
+        `keep(text)` saves a reply's findings before its files are marked read; a reply with no `Found:` line, or a `keep` that raises, leaves them pending.
         shortcut: a refused load stops the waves instead of waiting five minutes, a later drain reads the rest."""
         def tool(script: str, *args: str) -> subprocess.CompletedProcess:  # run in the story's worktree, so the ledger is written there and the checkout the drain started from stays clean
             return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True, cwd=worktree)
@@ -712,19 +714,24 @@ class Io:
         def read(files: list[str]) -> tuple[str, list[str]]:
             prompt = (f"You are auditing one slice of this repo, line by line. Make no edits. Your files: {', '.join(files)}. Read every line of every file in full. "
                       f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it.\n\n{standard.text('audit')}\n\n"
-                      "End your reply with one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
+                      "End your reply with one `Found:` line per finding, or `Found: none`, then one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
             try:
                 reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet")
             except (model.ModelError, OSError, subprocess.SubprocessError):
                 return "", files
             text = (reply.get("text") or "").strip()
             found = UNREAD.findall(text)
-            if reply.get("code", 0) or not text or not found:
+            if reply.get("code", 0) or not text or not found or not FOUND_LINE.search(text):
                 return text, files
             named = [f.strip() for f in found[-1].split(",") if f.strip() and f.strip().lower() != "none"]
             if any(f not in files for f in named):  # a file named in another form cannot be matched, so the whole batch stays unread
                 return text, files
-            return text, [f for f in files if f in named]
+            left = [f for f in files if f in named]
+            try:
+                keep(text)
+            except Exception:  # noqa: BLE001 -- the keep has logged why, and a later run reads these files again
+                return text, files
+            return text, left
 
         texts, unread = [], []
         while batches:

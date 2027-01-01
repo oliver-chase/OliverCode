@@ -6,6 +6,7 @@ It prints nothing when nothing is wrong, so a healthy session pays no context fo
 from __future__ import annotations
 
 import json
+from collections import Counter
 import os
 import subprocess
 import sys
@@ -78,7 +79,10 @@ def found_notes() -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: findings check", exc)
         return []
-    return [f"Finding #{i['id']} " + (f"was saved by a build of {i['repo']} #{i['story']}" if i.get("repo") else "has been open over 24 hours") + f": {i['text']}. File a story and run `olivercode found done {i['id']} --story N`, or give a reason with `--reason \"TEXT\"`." for i in old]
+    builds = Counter((i["repo"], i["story"]) for i in old if i.get("repo"))
+    many = {k for k, c in builds.items() if c > 1}
+    out = [f"{builds[k]} findings were saved by a build of {k[0]} #{k[1]}. Read them with `olivercode found list`, file each and close it with `olivercode found done ID --story N` or `--reason \"TEXT\"`." for k in sorted(many)]
+    return out + [f"Finding #{i['id']} " + (f"was saved by a build of {i['repo']} #{i['story']}" if i.get("repo") else "has been open over 24 hours") + f": {i['text']}. File a story and run `olivercode found done {i['id']} --story N`, or give a reason with `--reason \"TEXT\"`." for i in old if (i.get("repo"), i.get("story")) not in many]
 
 
 def old_changes(root: Path) -> list[str]:
