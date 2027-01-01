@@ -468,7 +468,6 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     def check_repo(item):
         name, path, engine = item
         result_gaps = []
-        result_info = []
 
         if not engine:
             result_gaps = [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
@@ -485,7 +484,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
                 current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not drift
                 result_gaps.append(("hooks", why, fix, current))
 
-        return name, path, result_gaps, result_info
+        return name, path, result_gaps
 
     # Run checks in parallel with a pool of 8 workers
     repo_results = []
@@ -493,8 +492,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
         repo_results = list(pool.map(check_repo, to_check))
 
     # Build problems from results in the same order
-    for name, path, gaps, result_info in repo_results:
-        problems.extend(result_info)
+    for name, path, gaps in repo_results:
         granted = contract_exceptions(path)
         for requirement, why, fix, warning in gaps:
             if requirement in granted:

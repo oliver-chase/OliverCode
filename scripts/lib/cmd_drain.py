@@ -40,7 +40,6 @@ END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end
 OWNER_STOPPED = "The owner stopped the run."  # in the run-end row's reason too
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
-SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap, and a heads down run's when none is named
 SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 
 
@@ -757,7 +756,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     carried = json.loads(os.environ.pop(SPEND_ENV, "{}"))
     if not by_run:
         state["spend"] = {"repos": [{"slug": slug}], "start": carried.get("start", time.time()), "spent": 0.0, "partial": False,
-                          "cap": options.get("cap", SPEND_CAP)}
+                          "cap": options.get("cap", cli.SPEND_CAP)}
         state["counted"] = set()
         spend_record.read_spend(state["spend"], state["counted"])
         state["spend"]["spent"] = max(state["spend"]["spent"], carried.get("spent", 0.0))  # a row the run log rolled away stays counted

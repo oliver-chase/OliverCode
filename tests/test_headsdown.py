@@ -10,7 +10,7 @@ from unittest import mock
 
 from _support import load_script, quiet, temp_dir
 
-from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
+from lib import (agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
                  drain_io, drain_story, failure_log, figures, owner_queue, report_days, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
@@ -23,7 +23,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io, repos=self.repos[::-1], hours=2, goal="clear the P1s")
         record = cmd_headsdown.read()
-        self.assertEqual(("clear the P1s", cmd_drain.SPEND_CAP, io.clock, None),  # a goal run named no cap, so it holds the default
+        self.assertEqual(("clear the P1s", cli.SPEND_CAP, io.clock, None),  # a goal run named no cap, so it holds the default
                          (record["goal"], record["cap"], record["start"], record["ended"]))
         self.assertTrue(io.runs[0][1]["start_new_session"])
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
@@ -279,7 +279,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(0, ends())
         self.assertEqual(25.0, cmd_headsdown.read()["cap"])
         self.assertIn("The spending cap was no cap from", cmd_status.report_path().read_text())
-        for goal, cap, held in (("clear the P1s", None, cmd_drain.SPEND_CAP), ("", None, cmd_drain.SPEND_CAP), ("clear the P1s", 25.0, 25.0)):
+        for goal, cap, held in (("clear the P1s", None, cli.SPEND_CAP), ("", None, cli.SPEND_CAP), ("clear the P1s", 25.0, 25.0)):
             with self.subTest(goal=goal, cap=cap):
                 code, out = self.start(io, repos=self.repos[:1], goal=goal, cap=cap)
                 self.assertEqual((0, held), (code, cmd_headsdown.read()["cap"]))
@@ -348,7 +348,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         code, out = self.start(io, repos=self.repos[:1])  # start with no cap
         self.assertEqual(0, code)
-        self.assertIn(f"with a spending cap of {figures.cost_words(cmd_drain.SPEND_CAP)}", out)
+        self.assertIn(f"with a spending cap of {figures.cost_words(cli.SPEND_CAP)}", out)
         cmd_headsdown.write({**cmd_headsdown.read(), "spent": 10.5})  # simulate some spending
         code, out = self.start(io, repos=self.repos[1:], cap=10.0)  # try to start with cap while run has no cap
         self.assertEqual(1, code)

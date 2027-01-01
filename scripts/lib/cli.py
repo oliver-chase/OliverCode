@@ -132,6 +132,37 @@ def use_newer_python(args: list[str], required: bool = False) -> None:
         sys.exit(f"python3 is {sys.version_info[0]}.{sys.version_info[1]} and OliverCode needs {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
 
 
+SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap, and a heads down run's when none is named
+
+
+def spend_cap_words() -> str:
+    """The spend cap as the help and the guide print it."""
+    return f"{SPEND_CAP:g} US dollars"
+
+
+def drain_help() -> str:
+    """The drain entry's help, with the spend cap read when it is built."""
+    return (
+        "Start a detached process, with its log under the OliverCode home, that works a "
+        "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
+        "gated skipped), P0 first, start builders one at a time while the computer has room, "
+        "up to the machine-wide limit (`maxBuilders`, or up to N with `--parallel N`), and "
+        "never two on the same files, drive each through run, validate and `olivercode land`,"
+        " restart a builder once after a crash, a timeout or a refusal of its work, and "
+        "comment the reason on a story that stops. Ends with one summary line and a run-end "
+        "row in the run log. Closing the chat or terminal does not stop it; `--foreground` "
+        "keeps it in the current terminal. Once the spend recorded since it started reaches "
+        f"{spend_cap_words()} at API prices, or what `--cap` names, it starts no new story or "
+        "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
+        " works the named repos, the first named first, until the hours pass (no end time "
+        "unless `--hours` names one), no repo has work left or the spending cap is reached "
+        f"({spend_cap_words()} at API prices unless `--cap` names one or `--no-cap` asks for none; a goal run has the same cap), and `--goal` names what the run is for, and one "
+        "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
+        "story starts and it ends after the work in progress, or at once with `--now`. "
+        "While a run is in progress, "
+        "only the run starts a drain for a repo it names")
+
+
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
@@ -154,24 +185,7 @@ COMMANDS = [
     ("olivercode board fit BODY_FILE --title TITLE --config FILE", "Reads a story body for its fit, with no model call: adds a Related line to a story body for each open story whose Files area overlaps and names each Files area path that is not on the branch stories land on (origin's copy, fetched first; the engineBranch on an OliverCode checkout) and that no Creates line names, and it changes no issue"),
     ("olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | REPO... "
      "[--hours H] [--cap DOLLARS | --no-cap] [--goal TEXT] | [REPO] --stop [--now]",
-     "Start a detached process, with its log under the OliverCode home, that works a "
-     "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
-     "gated skipped), P0 first, start builders one at a time while the computer has room, "
-     "up to the machine-wide limit (`maxBuilders`, or up to N with `--parallel N`), and "
-     "never two on the same files, drive each through run, validate and `olivercode land`,"
-     " restart a builder once after a crash, a timeout or a refusal of its work, and "
-     "comment the reason on a story that stops. Ends with one summary line and a run-end "
-     "row in the run log. Closing the chat or terminal does not stop it; `--foreground` "
-     "keeps it in the current terminal. Once the spend recorded since it started reaches "
-     "100 US dollars at API prices, or what `--cap` names, it starts no new story or "
-     "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
-     " works the named repos, the first named first, until the hours pass (no end time "
-     "unless `--hours` names one), no repo has work left or the spending cap is reached "
-     "(100 US dollars at API prices unless `--cap` names one or `--no-cap` asks for none; a goal run has the same cap), and `--goal` names what the run is for, and one "
-     "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
-     "story starts and it ends after the work in progress, or at once with `--now`. "
-     "While a run is in progress, "
-     "only the run starts a drain for a repo it names"),
+     drain_help()),
     ("olivercode where [REPO] [--json]", "Answer where things stand from the run log, claims, owner queue and maintenance log, with no model or GitHub call: what is building, what landed, the next Ready story, what needs the owner, today's spend and the last check's problem. With --json, print those parts as one JSON object"),
     ("olivercode stop", "Stop every run without you: each drain and heads down run ends as on Ctrl-C, so claims are released and work in progress is saved, and the scheduled jobs are unloaded. No run starts until `olivercode resume`. A run that ignores the signal is named with its process id and nothing else is killed"),
     ("olivercode resume [REPO]", "Let runs start again after `olivercode stop`, and load the scheduled jobs that stop unloaded. With a REPO, lift only your stop of that repo (a stop holds 8 hours)"),

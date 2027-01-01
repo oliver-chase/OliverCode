@@ -10,6 +10,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from unittest import mock
 
 from _support import HomeCase, temp_dir
@@ -34,6 +35,9 @@ class TestRunLog(unittest.TestCase):
             agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
             row = cmd_status.run_log()[-1]
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        at = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc).timestamp()
+        with mock.patch.object(cmd_status.local_config, "zone", return_value=ZoneInfo("Asia/Tokyo")):
+            self.assertEqual("9:00 p.m. JST", cmd_status.clock(at, at))  # the clock follows the timeZone setting
 
 
 class TestRunnerAlive(unittest.TestCase):

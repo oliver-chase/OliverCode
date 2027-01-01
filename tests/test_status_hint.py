@@ -148,7 +148,7 @@ class LongChat(unittest.TestCase):
 
     def test_handoff_note_answers_a_request_for_a_handoff_and_nothing_else_in_a_young_chat(self):
         self.write(0, 1)
-        for prompt, asked in (("write me a handoff", True), ("hand-off please", True), ("make sure the handoff test passes", False),
+        for prompt, asked in (("write me a handoff", True), ("hand-off please", True), ("make sure the handoff test passes", False), ("write the handoff function", False), ("write the handoff", True),
                               ("there are no remnants of the handoff, right?", False),("fix the parser", False),
                               ("This session is being continued from a previous conversation. Summary: " + "the owner asked the assistant to write a handoff. " * 5, False),
                               ("Handoff, 2026-12-24. Please check my work and judgment so far, then continue.\n- parser fixed\n- tests pass\n- docs next\n" * 2, False)):

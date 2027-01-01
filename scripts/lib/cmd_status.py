@@ -15,6 +15,7 @@ from pathlib import Path
 
 from lib import agent_loop, cmd_owner, failure_log, figures, intake, local_config, open_issues, owner_queue, run_lock, saved_state
 from lib.claims import read_claims
+from lib.drain_io import DROUGHT
 from lib.local_config import OC_ROOT
 from lib.status_rows import CLEAN_STOPS, kept_file_lines, kept_rows, safe, story_rows, tag_repos
 
@@ -114,7 +115,6 @@ def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: floa
     return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {figures.minutes(now - since)}, {figures.minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
 
 
-DROUGHT = 1800  # seconds without a landing while stories wait before the banner says so
 LONG_MINUTES = 45  # a story worked on longer than this is called long: nine in ten landings finish within it
 
 
@@ -339,8 +339,8 @@ def problem_line() -> str:
 
 
 def clock(at: float, now: float) -> str:
-    """'4:15 p.m. EST' for AT in this computer's local time and its own zone name, with the date ahead of it when AT is not today."""
-    then, today = datetime.fromtimestamp(at).astimezone(), datetime.fromtimestamp(now).astimezone()
+    """'4:15 p.m. EST' for AT in the owner's timeZone (this computer's when none is set) and its own zone name, with the date ahead of it when AT is not today."""
+    then, today = datetime.fromtimestamp(at).astimezone(local_config.zone()), datetime.fromtimestamp(now).astimezone(local_config.zone())
     text = f"{then.hour % 12 or 12}:{then:%M} {'a.m.' if then.hour < 12 else 'p.m.'} {then:%Z}"
     return text if then.date() == today.date() else f"{then:%Y-%m-%d} {text}"
 

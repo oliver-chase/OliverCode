@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from lib import launchd, local_config
-from lib.cli import COMMANDS, first_sentence
+from lib.cli import COMMANDS, spend_cap_words, first_sentence
 from lib.skills_catalog import skill_dirs
 
 # How work runs, printed first (#972). cmd_install's introduction quotes THREAD_LINE.
@@ -21,9 +21,13 @@ HOW_WORK_RUNS = (
 THREAD_LINE = "The thread that started a run is the one to steer it. Asking where are we in any thread reads it at no token cost."
 
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
-HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
-              "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
-              "Spending is at API prices and stops at 100 US dollars unless you name a cap or say no cap; a goal run has it too.")
+def heads_down() -> str:
+    return ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
+            "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
+            f"Spending is at API prices and stops at {spend_cap_words()} unless you name a cap or say no cap; a goal run has it too.")
+
+
+HEADS_DOWN = heads_down()
 
 # The habits that keep OliverCode cheap, printed by the guide and by the first install's introduction, one line each (#991).
 USING_IT_WELL = (

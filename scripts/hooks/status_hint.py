@@ -48,7 +48,7 @@ HANDOFF_ASK = ('Reply with a short paste-ready note of the work, its state and t
                '"Copy this, run /clear, then paste it".')
 # a request: a verb of asking before the word in one sentence, "please" after it, or the word opening the prompt
 HANDOFF_REQUEST_MAX = 200
-HANDOFF_REQUEST = re.compile(r"\b(write|give|make|draft|create|prepare|need|want)\b[^.?!]*\bhand[- ]?off\b(?![- ]?tests?\b)|\bhand[- ]?off\b[^.?!]*\bplease\b|^\s*hand[- ]?off\b", re.I)
+HANDOFF_REQUEST = re.compile(r"\b(write|give|make|draft|create|prepare|need|want)\b[^.?!]*\bhand[- ]?off\b(?![- ]?(?:tests?|functions?|code|hooks?|stor(?:y|ies)|skills?)\b)|\bhand[- ]?off\b[^.?!]*\bplease\b|^\s*hand[- ]?off\b", re.I)
 
 
 def owner_typed(data: dict) -> str:

@@ -78,6 +78,9 @@ class TestRunSeals(unittest.TestCase):
         self.assertEqual(["git", "-C", str(work), "-c", "commit.gpgsign=false", "status", "--porcelain"], seen["command"])
         self.assertEqual({"SEALED": "1"}, ran.call_args.kwargs["env"])
 
+        with mock.patch.object(gitfiles.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 30)):
+            self.assertEqual("main", gitfiles.default_branch(repo))  # a git that times out is a failed row, not a crash
+
 
 class TestRunSealsLive(unittest.TestCase):
     """A real sealed run of gitfiles.run drops the owner's own sign-ins, on macOS under sandbox-exec. Mirrors test_model's own live

@@ -341,7 +341,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
         if cap is None and not no_cap:  # every run holds the default cap unless the owner asks for none
-            cap = cmd_drain.SPEND_CAP
+            cap = cli.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
@@ -777,10 +777,10 @@ def tell_drought(io, record: dict, drains: dict) -> None:
     if landed != seen.get("count"):
         seen = record["landing"] = {"count": landed, "at": now}
     waiting = any(repo["state"] in ("running", "waiting") for repo in record["repos"])
-    if waiting and now - max(seen["at"], seen.get("told", 0)) >= cmd_status.DROUGHT:
+    if waiting and now - max(seen["at"], seen.get("told", 0)) >= drain_io.DROUGHT:
         seen["told"] = now
         cause = io.low_cause() or ("every builder is busy" if drains else "no cause found")
-        io.notify(f"No story has landed for {cmd_status.DROUGHT // 60} minutes while Ready stories wait. Cause: {cause}. Busiest: {io.busiest() or 'unknown'}.")
+        io.notify(f"No story has landed for {drain_io.DROUGHT // 60} minutes while Ready stories wait. Cause: {cause}. Busiest: {io.busiest() or 'unknown'}.")
 
 
 def run(io=None) -> int:

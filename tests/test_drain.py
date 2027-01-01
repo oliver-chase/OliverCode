@@ -1372,7 +1372,7 @@ class HeadsDown(unittest.TestCase):
         self.assertEqual(0, self.command(b, a, "--hours", "1.5")[0])
         record = cmd_headsdown.read()
         slugs = [r["slug"] for r in record["repos"]]
-        self.assertEqual((["o/b", "o/a"], cmd_drain.SPEND_CAP, "", 5400),
+        self.assertEqual((["o/b", "o/a"], cli.SPEND_CAP, "", 5400),
                          (slugs, record["cap"], record["goal"],
                           round(record["until"] - record["start"])))
         self.assertEqual(["-m", "lib.cmd_headsdown"], self.spawned[0][0][-2:])
