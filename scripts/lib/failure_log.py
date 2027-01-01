@@ -6,6 +6,7 @@ from __future__ import annotations
 import fcntl
 import functools
 import os
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -106,6 +107,15 @@ def record(gate: str, reason: str, repo: str = "") -> None:
     clean = " ".join(reason.split())[:200]
     append_private(path, f"{when}\t{repo or Path.cwd().name}\t{gate}\t{clean}\n")
     trim(path)
+
+
+def failed_open(what: str, exc: Exception) -> None:
+    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which maintain reports (#1731)."""
+    print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+    try:
+        record("hook-crash", f"{what}: {exc!r}")
+    except Exception:  # noqa: BLE001 -- the record is best effort
+        pass
 
 
 # A log keeps its newest lines, so it never grows past a fixed size however long the machine runs.

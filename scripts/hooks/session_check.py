@@ -25,6 +25,7 @@ if sys.version_info[:2] < MIN_PYTHON:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": _text}, "systemMessage": _text}))
     sys.exit(0)
 from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402,F401 -- tests and the notes above call it from here
 
 
 class Note(str):
@@ -104,15 +105,6 @@ def old_changes(root: Path) -> list[str]:
             f"To discard them, first save a snapshot with `cd {root} && olivercode wip save`, then run "
             f"`git -C {root} reset -q && git -C {root} checkout -- . && git -C {root} clean -fd`, where `reset -q` unstages, "
             "and `clean -fd` deletes untracked files for good. An agent's hook refuses these while work is unsaved, so run them yourself."]
-
-
-def failed_open(what: str, exc: Exception) -> None:
-    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which maintain reports (#1731)."""
-    print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-    try:
-        failure_log.record("hook-crash", f"{what}: {exc!r}")
-    except Exception:  # noqa: BLE001 -- the record is best effort
-        pass
 
 
 def run_notes(cwd: Path) -> list[str]:

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from lib import cmd_status, failure_log, figures, gh_budget, owner_queue, saved_state, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
-from session_check import failed_open  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402
 import audit  # noqa: E402
 
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout

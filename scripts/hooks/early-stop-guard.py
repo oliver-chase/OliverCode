@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from model_guard import owner_text  # noqa: E402
 from lib import cmd_found, failure_log, spend_record, usage_sessions  # noqa: E402
-from session_check import failed_open  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402
 import audit  # noqa: E402
 
 PROMISE_RE = re.compile(

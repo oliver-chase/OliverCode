@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import saved_state, wip  # noqa: E402
-from session_check import failed_open  # noqa: E402
+from lib.failure_log import failed_open  # noqa: E402
 
 INTERVAL_S = 600
 BUDGET_S = 2.0

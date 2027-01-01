@@ -127,6 +127,9 @@ class TestDispatch(unittest.TestCase):
             self.assertEqual((0, ""), (ran.returncode, ran.stdout), stdin)
         self.assertIn("pretool_guard failed open", ran.stderr)
         self.assertIn("hook-crash", log.read_text())
+        code = "import sys, runpy; sys.path[:0] = sys.argv[1:3]; runpy.run_path(sys.argv[3], run_name='x'); print('session_check' in sys.modules)"  # a call loads only its checks
+        loaded = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT / "scripts"), str(REPO_ROOT / "scripts" / "hooks"), str(SCRIPT)], capture_output=True, text=True)
+        self.assertEqual("False", loaded.stdout.strip(), loaded.stderr)
 
 
 AGENT = {"tool_name": "Agent", "tool_input": {"prompt": "read", "subagent_type": "general-purpose"}, "cwd": "/tmp"}
