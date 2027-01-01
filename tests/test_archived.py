@@ -104,7 +104,7 @@ class TestEveryCommandSkips(FakeGh):
     def test_fleet_check_skips_it(self):
         code, out = quiet(fleet_check.main, [str(self.old)])
         self.assertEqual(0, code)
-        self.assertEqual("skip old-app: archived on GitHub\n", out)
+        self.assertEqual("  skip old-app: archived on GitHub\n", out)
 
     def test_backlog_setup_and_the_maintain_walk_skip_it(self):
         with mock.patch.object(cmd_fleet._backlog_setup, "run_setup") as setup:

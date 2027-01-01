@@ -6,8 +6,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # lib loads by path: this module is shared, so no caller has it on the path
-from lib import gitfiles  # noqa: E402
-from lib.local_config import load_local  # noqa: E402
+try:
+    from lib import gitfiles  # noqa: E402
+    from lib.local_config import load_local  # noqa: E402
+except ImportError:  # shortcut: a copied skill has no lib, so no git helper and no owner config; it walks the folder and reads no local file, upgrade when every audit script must run from a copy
+    gitfiles = None
+    load_local = lambda: {}  # noqa: E731
 
 ROOT_ENV = "SKILL_FLEET_ROOT"
 NON_SKILL_DIRS = {"docs"}
@@ -60,6 +64,10 @@ class GitError(RuntimeError):
 def git(repo, *args, strict=False):
     """The output of `git -C repo ...` through gitfiles.run (sealed for a sealed repo), a byte that is not UTF-8 replaced, or "" when git fails.
     `strict` raises GitError with git's message instead: a git fault is never read as an empty result."""
+    if gitfiles is None:
+        if strict:
+            raise GitError(f"git {args[0]} needs OliverCode's lib, which this copy of the skill lacks")
+        return ""
     done = gitfiles.run(Path(repo), *args)
     if done.returncode and strict:
         raise GitError(f"git {args[0]} failed in {repo} ({done.returncode}): {done.stderr.strip()[-200:]}")
@@ -69,7 +77,7 @@ def git(repo, *args, strict=False):
 def tracked(repo):
     """Tracked files of a git repo that exist on disk. Outside git, every file under `repo` except hidden ones."""
     root = Path(repo)
-    files = gitfiles.tracked_files(root)
+    files = gitfiles.tracked_files(root) if gitfiles else []
     if files:
         return [f for f in files if (root / f).is_file()]
     return sorted(str(p.relative_to(root)) for p in root.rglob("*")
