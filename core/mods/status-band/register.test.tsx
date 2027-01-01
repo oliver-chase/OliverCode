@@ -64,10 +64,12 @@ describe('the strip on the mobile surface', () => {
   })
 
   test('no run is one line, and an unreadable status says so', async ($, on) => {
-    cli(on, { ...WHERE, building: 0, runs: [] })
+    cli(on, { ...WHERE, building: 0, runs: [], updated: null })
     mock.clock(on)
     await $.session.start(SESSION)
-    expect(await drawn($)).toContain('No run · 3 landed today in every repo · 1 waiting on you')
+    const shown = await drawn($)
+    expect(shown).toContain('No run · 3 landed today in every repo · 1 waiting on you')
+    expect(shown).not.toContain('Status is unavailable.')
   })
 
   test('a failing where shows status is unavailable', async ($, on) => {

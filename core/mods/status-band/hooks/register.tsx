@@ -22,7 +22,7 @@ async function refresh($: EngineInterface, fresh = false): Promise<void> {
     const out = await $.process.run(olivercode('where', '--json', ...(fresh ? ['--fresh'] : [])))
     const text = typeof out === 'string' ? out : (out as { stdout?: string }).stdout ?? ''
     const where = JSON.parse(text) as Where
-    const drawnAsText = [where.spend, where.updated].every(v => typeof v === 'string')
+    const drawnAsText = typeof where.spend === 'string' && (typeof where.updated === 'string' || where.updated === null) // null with no run log
     const drawnAsCount = [where.building, where.landed].every(v => typeof v === 'number')
     if (!Array.isArray(where.needs) || !Array.isArray(where.runs) || !drawnAsCount || !drawnAsText
       || typeof where.landed_by !== 'object' || where.landed_by === null) {
