@@ -42,17 +42,19 @@ class AuditDriver(unittest.TestCase):
             audit.require(["map"], "file")
         with self.assertRaisesRegex(audit.Refused, "'read'"):
             audit.require(["map", "outcome"], "file")
+        with self.assertRaisesRegex(audit.Refused, "'verify'"):
+            audit.require(["map", "outcome", "read"], "file")  # a filing that skips the checkers files unjudged findings
         with self.assertRaisesRegex(audit.Refused, "cut pass"):
-            audit.require(["map", "outcome", "read"], "file")
+            audit.require(["map", "outcome", "read", "verify"], "file")
         with self.assertRaisesRegex(audit.Refused, "'screens'"):
-            audit.require(["map", "outcome", "read", "cut"], "file")  # a full audit that skips the screens hides them
+            audit.require(["map", "outcome", "read", "verify", "cut"], "file")  # a full audit that skips the screens hides them
         with self.assertRaisesRegex(audit.Refused, "plan step"):
-            audit.require(["map", "outcome", "read", "cut", "screens"], "file")  # a filing that skips the plan returns to patch stories
-        audit.require(["map", "outcome", "read", "cut", "screens", "plan"], "file")  # passes once the plan is recorded
+            audit.require(["map", "outcome", "read", "verify", "cut", "screens"], "file")  # a filing that skips the plan returns to patch stories
+        audit.require(["map", "outcome", "read", "verify", "cut", "screens", "plan"], "file")  # passes once the plan is recorded
 
     def test_a_route_with_no_cut_pass_is_not_asked_for_one(self):
-        audit.require(["map", "read"], "file", "docs")
-        self.assertEqual(audit.route_steps("docs"), ("map", "read", "file", "report"))
+        audit.require(["map", "read", "verify"], "file", "docs")
+        self.assertEqual(audit.route_steps("docs"), ("map", "read", "verify", "file", "report"))
         self.assertEqual(audit.route_steps("cut"), ("cut", "file", "report"))
         self.assertEqual(audit.route_steps("screens"), ("screens", "file", "report"))
 
@@ -63,8 +65,8 @@ class AuditDriver(unittest.TestCase):
 
     def test_steps_line_lists_each_step_of_the_route_and_whether_it_ran(self):
         self.assertEqual(audit.steps_line(["map"]),
-                         "steps: map ok, outcome pending, read pending, cut pending, screens pending, plan pending, file pending, report pending")
-        self.assertEqual(audit.steps_line(["map"], "docs"), "steps: map ok, read pending, file pending, report pending")
+                         "steps: map ok, outcome pending, read pending, verify pending, cut pending, screens pending, plan pending, file pending, report pending")
+        self.assertEqual(audit.steps_line(["map"], "docs"), "steps: map ok, read pending, verify pending, file pending, report pending")
 
     def test_close_stops_mark_and_leaves_the_audit_recorded_closed(self):
         audit.open_audit("s1")
@@ -147,3 +149,52 @@ class ReadCommand(unittest.TestCase):
             code = audit.main(["audit.py", "run", str(self.target), "--session", "chat-2"])
         self.assertEqual((1, []), (code, self.prompts))
         self.assertIn("chat-1", out.getvalue())
+
+    def ledger(self, *items):
+        """A ledger of the target with one chunk holding ITEMS, its read step done and no verdict yet."""
+        path = findings.ledger_path(self.target)
+        led = findings.start(str(path), str(self.target), "s1", ["b1"])
+        for item in items:
+            findings.add(led, "b1", {**finding(), **item})
+        findings.done(led, "b1")
+        led["steps"] += ["map", "outcome", "read"]
+        findings.save(str(path), led)
+        return path
+
+    def test_a_checker_that_answers_for_two_of_three_leaves_the_third_unjudged_and_the_step_unrecorded(self):
+        path = self.ledger({"defect": "bug one"}, {"defect": "bug two"}, {"defect": "bug three"})
+        self.reply = {**self.reply, "structured": {"verdicts": [
+            {"id": "F1", "status": "confirmed", "priority": "P1", "evidence": f"a.py holds {KEY}"},  # a secret the checker quotes is withheld
+            {"id": "F2", "status": "rejected"}]}}
+        unjudged = audit.verify(self.target, str(path), "s1")
+        led = findings.load(str(path))
+        self.assertEqual((["F3"], ["confirmed", "rejected", None], False, 1), (
+            unjudged, [(f.get("verdict") or {}).get("status") for f in led["findings"]], "verify" in led["steps"], len(self.prompts)))
+        self.assertNotIn(KEY, path.read_text())
+
+    def test_a_rejected_finding_on_an_unchanged_file_is_left_out_when_a_later_audit_reports_it_again(self):
+        led = findings.start(str(findings.ledger_path(self.target)), str(self.target), "s1", ["b1"])
+        (self.target / "docs" / "AUDITED.txt").write_text("# rejected h1 a.py :: the count is wrong\n")
+        claim = {**finding(), "defect": "The count is wrong!"}
+        with mock.patch.object(audit.audit_ledger, "blobs", lambda repo: {"a.py": "h1"}):
+            left_out = findings.add(led, "b1", claim)
+        with mock.patch.object(audit.audit_ledger, "blobs", lambda repo: {"a.py": "h2"}):  # the file changed since the rejection
+            filed = findings.add(led, "b1", claim)
+        self.assertEqual((None, "F1", ["F1"]), (left_out, filed, [f["id"] for f in led["findings"]]))
+
+    def test_a_confirmed_finding_that_deletes_is_owner_gated_and_one_about_a_leaked_secret_is_security(self):
+        path = self.ledger({"defect": "dead helper", "fix": "Delete the unused helper"},
+                           {"defect": "a leaked secret in the config", "fix": "move it to the environment"})
+        led = findings.load(str(path))
+        for fid in ("F1", "F2"):
+            findings.verdict(led, "s1", fid, "checker", "confirmed", "P1", evidence="read it")
+        self.assertEqual(["owner", "security"], [f["verdict"]["gate"] for f in led["findings"]])
+
+    def test_a_test_cut_with_no_failing_run_is_recorded_unproven_with_what_is_missing(self):
+        path = self.ledger({"lens": "test necessity", "where": "tests/test_a.py:9", "defect": "duplicate test",
+                            "fix": "Remove test_dup", "red": "tests/test_a.py::test_keep"})
+        led = findings.load(str(path))
+        findings.verdict(led, "s1", "F1", "checker", "confirmed", "P1", evidence="same assertion as test_keep")
+        row = led["findings"][0]
+        self.assertEqual(("unproven", None), (row["verdict"]["status"], row["priority"]))
+        self.assertIn("tests/test_a.py::test_keep", row["verdict"]["blocker"])

@@ -2,6 +2,7 @@
 """The audit's steps, in the order SKILL.md's procedure runs them, the chat's pointer to them, and the one command that reads the files.
 STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` checks before any filing or report.
     audit.py run TARGET --session S [--story N] [--route whole]   # read every pending file in waves, save each finding in the ledger, then mark the files read
+        # and have a fresh checker per file judge every finding that has no verdict (the verify step)
 A chat and a drain both call `run`. Exit 1 names the session that holds an open audit. Tests: python3 -m unittest test_audit
 """
 import os
@@ -19,7 +20,7 @@ import load_guard  # noqa: E402
 import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
-LEDGER_STEPS = ("map", "outcome", "read", "cut", "screens", "plan", "file", "report")
+LEDGER_STEPS = ("map", "outcome", "read", "verify", "cut", "screens", "plan", "file", "report")
 ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut", "screens")
 WHOLE_ONLY = ("outcome", "cut", "screens", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route and the screens step on the screens route
 ONLY_ROUTES = {"cut": ("cut", "file", "report"),  # a size question: the cut pass, its filing and its report, nothing wider
@@ -103,7 +104,8 @@ def require(done, before, route="whole"):
     if left:
         fix = ("run the cut pass (references/cut.md), then" if left[0] == "cut" else
                "run the plan step (the read-roles agent, findings.py LEDGER plan), then"
-               if left[0] == "plan" else "do it, then")
+               if left[0] == "plan" else "run the verify step (audit.py run TARGET --session S), then"
+               if left[0] == "verify" else "do it, then")
         raise Refused(f"step {left[0]!r} has not run. Fix: {fix} run findings.py LEDGER step --step {left[0]} --session S")
 
 
@@ -200,9 +202,77 @@ def read_files(target, path, session, batches, story=None, stop=lambda: ""):
     return left
 
 
+CHECK_PROMPT = ("You are checking audit findings against this repo's code. Make no edits and run no command: you have Read, Grep and Glob only. "
+                "For each finding below, read the code it names and give one verdict by its id: confirmed, with its priority P0, P1 or P2 "
+                "and the evidence you read; unproven, with the blocker that stopped the proof (a test run you cannot make is one, and so is "
+                "an owner's decision on a release, permission, spending, public or account change, or an outside write); "
+                "or rejected, when the code does not have the fault. A cut or a deletion is confirmed, not unproven, when the code shows it.\n\n")
+
+
+def _verdict_shape():
+    """The JSON a checker's reply must fit: one verdict for each finding it judged."""
+    field = {"type": "string"}
+    item = {"type": "object", "properties": {**{k: field for k in ("id", "priority", "blocker", "evidence")}, "status": {"type": "string", "enum": ["confirmed", "unproven", "rejected"]}},
+            "required": ["id", "status"]}
+    return {"type": "object", "properties": {"verdicts": {"type": "array", "items": item}}, "required": ["verdicts"]}
+
+
+def _check_file(target, fs):
+    """One fresh checker's reply on FS, the findings of one file, or {"error"} when it failed."""
+    from lib import agent_loop, model
+    prompt = CHECK_PROMPT + "\n".join(f"{f['id']}: {f['defect']} | where {', '.join(f['where'])} | evidence {f['evidence']} | fix {f['fix']}" for f in fs)
+    try:
+        return model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=30, timeout=900, model="sonnet", schema=_verdict_shape())
+    except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
+        return {"error": f"the checker failed: {exc}"}
+
+
+def verify(target, path, session, story=None, stop=lambda: ""):
+    """Have a fresh checker judge each finding of the ledger at PATH that has no verdict: one checker per file, with Read, Grep
+    and Glob only, and each answer saved as it comes. The verify step is recorded only once every finding has a verdict. Returns the
+    ids still unjudged: a checker that fails, a stop, or an answer findings.verdict refuses leaves its finding unjudged.
+    shortcut: one checker at a time, so a long audit waits on each file; run the checkers in waves like read_files when that costs too much."""
+    import findings
+    from lib import agent_loop, owner_queue
+    owner = f"story-{story}" if story else f"audit-{session}"
+    by_file = {}
+    for f in findings.load(path)["findings"]:
+        if not f.get("verdict"):
+            by_file.setdefault(findings._path(f["where"][0]), []).append(f)
+    for wave, fs in enumerate(by_file.values(), 1):
+        if stop():
+            break
+        reply = _check_file(target, fs)
+        if "error" not in reply:
+            agent_loop.log_round(owner, wave, "sonnet", reply, kind="audit", audit=True)
+        answers = {v.get("id"): {k: "withheld, it quotes a secret" if owner_queue.holds_secret(str(x)) else x for k, x in v.items()}
+                   for v in (reply.get("structured") or {}).get("verdicts") or []}
+        with failure_log.locked(Path(path)):
+            led = findings.load(path)
+            for f in fs:
+                if v := answers.get(f["id"]):
+                    try:
+                        findings.verdict(led, session, f["id"], "checker", v.get("status", ""), v.get("priority", ""), v.get("blocker", ""), v.get("evidence", ""))
+                    except findings.Refused:
+                        pass  # the finding stays unjudged, and the step is not recorded
+            findings.save(path, led)
+    with failure_log.locked(Path(path)):
+        led = findings.load(path)
+        unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
+        if not unjudged and _due_step(led) == "verify":
+            findings._record_step(led, session, "verify")
+            findings.save(path, led)
+    return unjudged
+
+
+def _due_step(led):
+    """The first step of the ledger's route not yet recorded, None once every step ran."""
+    return next((s for s in route_steps(led["route"]) if s not in led["steps"]), None)
+
+
 def run(target, session, story=None, route="whole", stop=lambda: ""):
     """Read TARGET's pending files into its ledger and return (ledger path, ledger, {file: why} left pending). A finished ledger is set aside and a new one starts; an open one of another session is refused.
-    The read step is recorded once no file is pending and it is the step due."""
+    The read step is recorded once no file is pending and it is the step due; then the verify step runs its checkers (see verify)."""
     import findings
     if not session:
         raise Refused("no session id given. Fix: pass --session with the chat's own session id")
@@ -218,12 +288,14 @@ def run(target, session, story=None, route="whole", stop=lambda: ""):
         left = read_files(target, str(path), session, batches, story, stop)
         with failure_log.locked(path):
             led = findings.load(path)
-            if not audit_ledger.pending(target) and next((s for s in route_steps(led["route"]) if s not in led["steps"]), None) == "read":
+            if not audit_ledger.pending(target) and _due_step(led) == "read":
                 findings._record_step(led, session, "read")
                 findings.save(path, led)
+        if not audit_ledger.pending(target) and _due_step(findings.load(path)) == "verify":
+            verify(target, path, session, story, stop)
     except findings.Refused as exc:
         raise Refused(str(exc)) from exc
-    return path, led, left
+    return path, findings.load(path), left
 
 
 def main(argv):
@@ -239,6 +311,12 @@ def main(argv):
         return 1
     for file, why in left.items():
         print(f"unread: {file}: {why}")
+    unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
+    if unjudged:
+        print(f"unjudged: {', '.join(unjudged)}. Run again to check them")
+    gated = [f"{f['id']} {f['verdict']['gate']}" for f in led["findings"] if (f.get("verdict") or {}).get("gate") in ("owner", "security")]
+    if gated:
+        print(f"gated: {', '.join(gated)}, the owner's or a security call before filing")
     print(f"{len(led['findings'])} findings in the ledger, {len(left)} files still pending")
     return 0
 

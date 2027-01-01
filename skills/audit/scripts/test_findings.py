@@ -276,7 +276,8 @@ class CrossPass(Base):
         findings.add(self.led, "skills", item(defect="same"))
         findings.add(self.led, "scripts", item(lens="test necessity", where="z.py:9", defect="same", red="t.py::test_a"))
         self.cross_all()
-        self.assertRefused(findings.verdict, self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
+        findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
+        self.assertEqual("unproven", self.led["findings"][0]["verdict"]["status"])  # no failing run of the kept test yet
         findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1", evidence="t.py::test_a failed")
         del self.led["findings"][0]["red"]
         findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
@@ -325,7 +326,7 @@ class Verdicts(Base):
         findings.file_issue(self.led, "lead", "F1", 0, "a rewrite answers it")
         findings.file_issue(self.led, "lead", "F2", 900)
         findings._ready(self.led, "lead")
-        self.led["steps"] = ["map", "outcome", "read", "cut", "screens"]
+        self.led["steps"] = ["map", "outcome", "read", "verify", "cut", "screens"]
         findings.plan_record(self.led, "lead", [plan_group(["F1"])])  # F2 holds no plan group
         with self.assertRaisesRegex(findings.Refused, "F2"):
             findings._ready(self.led, "lead")
@@ -372,10 +373,12 @@ class Verdicts(Base):
         self.assertRefused(findings.add, self.led, "skills", {**cut, "red": "test_keep"})
         findings.add(self.led, "skills", cut)
         confirmed = (self.led, "lead", "F2", "reader", "confirmed", "P2")
-        self.assertRefused(findings.verdict, *confirmed)
-        self.assertRefused(findings.verdict, *confirmed, "", "it failed")
-        self.assertRefused(findings.verdict, *confirmed, "", f"{kept} passed")
+        findings.verdict(*confirmed)  # no failing run: unproven, its blocker names the run
+        self.assertEqual("unproven", findings._find(self.led, "F2")["verdict"]["status"])
+        findings.verdict(*confirmed, evidence=f"{kept} passed")
+        self.assertEqual("unproven", findings._find(self.led, "F2")["verdict"]["status"])
         findings.verdict(*confirmed, evidence=f"removed the guarded lines; {kept} failed")
+        self.assertEqual("confirmed", findings._find(self.led, "F2")["verdict"]["status"])
 
 
 def fnd(fid, where, prio="P2"):
@@ -815,6 +818,9 @@ class Pipeline(Base):
         self.assertEqual((code, "read" in out), (1, True))
         step("read")
         code, out = stories()
+        self.assertEqual((code, "verify" in out), (1, True))  # the checkers judge the findings before the cut pass
+        step("verify")  # no finding to judge here, so the step records
+        code, out = stories()
         self.assertEqual((code, "cut" in out), (1, True))  # filing before the cut pass is refused
         self.assertEqual(step("cut")[0], 1)  # the bare command records nothing
         short = Path(self.tmp.name) / "short.json"
@@ -837,7 +843,7 @@ class Pipeline(Base):
         step("file")
         code, out = report(run=fake_run([], issues))
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, cut ok, screens ok, plan ok, file ok, report ok"))
+        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, verify ok, cut ok, screens ok, plan ok, file ok, report ok"))
 
     def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_the_cut_pass_and_the_plan(self):
         self.judged("skills/a.md:1")
@@ -849,10 +855,10 @@ class Pipeline(Base):
         self.set_steps("map", "outcome")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertIn("read", out)
-        self.set_steps("map", "outcome", "read")
+        self.set_steps("map", "outcome", "read", "verify")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "cut" in out), (1, True))
-        self.set_steps("map", "outcome", "read", "cut", "screens")
+        self.set_steps("map", "outcome", "read", "verify", "cut", "screens")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "plan" in out), (1, True))  # a filing that skips the plan returns to patch stories
         plan_file = write_plan(self.tmp.name, [plan_group([fid])])
@@ -863,11 +869,11 @@ class Pipeline(Base):
     def test_plan_record_validates_each_group_and_only_it_can_record_the_step(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         fs = self.led["findings"]
-        before_cut = ["map", "outcome", "read"]
+        before_cut = ["map", "outcome", "read", "verify"]
         self.set_steps(*before_cut)
         self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[0]["id"]])])  # cut pass unrecorded
         self.assertNotIn("plan", self.led)
-        self.set_steps("map", "outcome", "read", "cut", "screens")
+        self.set_steps("map", "outcome", "read", "verify", "cut", "screens")
         for bad in ([{"ids": [fs[0]["id"]]}], [plan_group(["F9"])], [plan_group([fs[0]["id"]], priority="P9")]):
             self.assertRefused(findings.plan_record, self.led, "lead", bad)
         self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[0]["id"]])]), 1)
@@ -894,7 +900,7 @@ class Pipeline(Base):
     def test_a_docs_route_files_with_no_cut_pass(self):
         self.judged("skills/a.md:1")
         self.led["route"] = "docs"
-        self.set_steps("map", "read")
+        self.set_steps("map", "read", "verify")
         code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([]))
         self.assertEqual(code, 0, out)
 
@@ -904,7 +910,7 @@ class Pipeline(Base):
         self.cross_all()
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", 900)
-        self.set_steps("map", "outcome", "read")
+        self.set_steps("map", "outcome", "read", "verify")
         cut = write_cut(self.tmp.name, **{"dead code": ["old.py: no caller"]})
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "screens")[0], 0)

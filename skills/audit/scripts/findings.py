@@ -7,14 +7,14 @@ Usage:
     findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test] [--kind strategic]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
-    findings.py LEDGER step --session S --step map|read|cut|screens|file|report   # record a step, in order; report --full records report itself
+    findings.py LEDGER step --session S --step map|read|verify|cut|screens|file|report   # record a step, in order; verify only once every finding has a verdict; report --full records report itself
     findings.py LEDGER step --session S --step cut --from FILE.json   # the cut pass (whole and cut routes): {check: [what it found]} for every check in CUT_CHECKS, [] for nothing found
     findings.py LEDGER step --session S --step screens   # the screens step (whole and screens routes): runs the app, prints its table of what is wrong, records it
     findings.py LEDGER plan --session S --from FILE.json   # record the roles' filing plan: a list of groups, each
         # {ids: [F1, F2], title, candidates, options, recommendation, priority, priority_reason, measure[, question, answer]};
         # a later pass over the same ledger calls plan again with its new findings' groups, which are added
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
-        [--priority P1] [--blocker TEXT] [--evidence TEXT]
+        [--priority P1] [--blocker TEXT] [--evidence TEXT]   # a confirmed verdict gets its gate: owner, security or none
     findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run] [--design FILE.json]
@@ -36,7 +36,7 @@ gets its recommended answer applied and named in the story as `Open question:`, 
 Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
 whole-target route cannot file before its cut pass, or its plan. `report --full` prints the steps line first and exits 1 while a file is unread.
 
-For reading in waves (the `read` step): `audit.py run TARGET --session S`, which adds each reader's findings to this ledger and marks their files read.
+For reading in waves (the `read` step): `audit.py run TARGET --session S`, which adds each reader's findings to this ledger, marks their files read, then runs the verify step: a fresh checker per file judges each finding that has no verdict (audit.py's `verify`).
 
 For verification (in the `read` step): `audit_ledger.py <target> --check-claim FILE --claim TEXT`
 before readers start, `findings.py LEDGER verdicts --from FILE --claims DIR --session S` and
@@ -86,6 +86,9 @@ LENSES = {
 # the lenses whose confirmed findings are cuts
 CUT_CHECKS = ("usage", "history", "same job twice", "test mass", "leftover scan", "dead code", "over-engineering")  # references/cut.md
 CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers")
+# a confirmed finding's gate: a leaked secret is security; a cut, a deletion or a visible screen change is the owner's call
+GATE_SECURITY = re.compile(r"secret|credential|password|api key|leak", re.I)
+GATE_OWNER = re.compile(r"delet|remov|drop|screen|visible", re.I)
 KINDS = ("strategic",)  # a finding's kind beyond its lens; strategic is the outcome step's own
 # a strategic finding's evidence cites a figure read from the target: a number, with or without a decimal or percent
 FIGURE = re.compile(r"\d")
@@ -218,6 +221,8 @@ def _record_step(led, session, step, record=None):
     due_step = next((s for s in audit.route_steps(led.get("route", "whole")) if s not in done), None)
     if step != due_step:
         raise Refused(f"step {step!r} is out of order. Fix: run {due_step or 'nothing more, every step ran'} first")
+    if step == "verify":
+        _judged(led, "the verify step judges each one: run audit.py run TARGET --session S")
     if step == "cut":
         led["cut_checks"] = record
         led["start_lines"] = _target_lines(led["target"])
@@ -302,6 +307,8 @@ def add(led, chunk, item):
         raise Refused("a strategic finding cites a figure read from the target. "
                       "Fix: pass --evidence with the live figure and the gap to docs/PRODUCT.md's goal")
     where = item["where"] if isinstance(item["where"], list) else [item["where"]]
+    if audit_ledger.earlier_rejection(led["target"], _path(where[0]), item.get("claim") or item["defect"]):
+        return None  # a claim a fresh reader refuted, on a file unchanged since, is left out, not filed again
     fid = f"F{led['next']}"
     led["next"] += 1
     row = {"id": fid, "chunks": [chunk], "lens": lens.lower(), "priority": item["priority"], "where": where,
@@ -383,31 +390,43 @@ def _merge(led, session):
     led["findings"] = kept
 
 
+def _gate_of(row):
+    """The gate a confirmed finding needs before it is filed: security for a leaked secret, owner for a cut, a deletion or a
+    visible screen change, else none."""
+    text = f"{row['defect']} {row['fix']}"
+    if GATE_SECURITY.search(text):
+        return "security"
+    return "owner" if row["lens"] in CUT_LENSES or GATE_OWNER.search(text) else "none"
+
+
 def verdict(led, session, fid, reader, status, priority="", blocker="", evidence=""):
-    """A reader who did not write the finding tries to refute it. Confirmed takes a priority, unproven names its blocker
-    and carries no priority, rejected leaves the board and the report. An unproven verdict leaves a confirmed one."""
+    """A reader who did not write the finding tries to refute it. Confirmed takes a priority and gets its gate, unproven names
+    its blocker and carries no priority, rejected leaves the board and the report. An unproven verdict leaves a confirmed one.
+    A test cut whose kept test never showed failing is unproven, and its blocker names the run that is missing."""
     _owner(led, session)
     row = _find(led, fid)
     if not reader.strip() or reader in row["chunks"] or reader == row.get("author"):
         raise Refused(f"reader {reader!r} wrote or has not been named for {row['id']}. Fix: a fresh reader who did not write it gives the verdict")
     if status not in VERDICTS:
         raise Refused(f"status {status!r} is not a verdict. Fix: use confirmed, unproven or rejected")
-    if status == "unproven" and not blocker.strip():
-        raise Refused("an unproven finding names its blocker. Fix: pass --blocker with what stopped the proof")
-    if status == "unproven" and _confirmed(row):  # a reader who could not prove it has not refuted it
-        return row["id"]
     if status == "confirmed":
         if priority not in SCALE:
             raise Refused("a confirmed finding takes its priority here. Fix: pass --priority P0, P1 or P2")
         proof = _join(row["evidence"], evidence)
         reds = row.get("red", "").split()  # a ledger from before the red field has none
         if reds and (not all(t in proof for t in reds) or not re.search(r"\bfail", proof, re.I)):
-            raise Refused(f"{row['id']} cuts a test with no mutation check. Fix: remove the "
-                          f"guarded line, run {', '.join(reds)} and pass its failure as --evidence")
+            status, priority = "unproven", None
+            blocker = f"no failing run: remove the guarded line, run {', '.join(reds)} and pass its failure as evidence"
+    if status == "unproven" and not blocker.strip():
+        raise Refused("an unproven finding names its blocker. Fix: pass --blocker with what stopped the proof")
+    if status == "unproven" and _confirmed(row):  # a reader who could not prove it has not refuted it
+        return row["id"]
+    if status == "confirmed":
         row["priority"], row["evidence"] = priority, proof
     else:
         row["priority"] = None
-    row["verdict"] = {"status": status, "reader": reader, "blocker": blocker.strip()}
+    row["verdict"] = {"status": status, "reader": reader, "blocker": blocker.strip(),
+                      "gate": _gate_of(row) if status == "confirmed" else ""}
     return row["id"]
 
 
@@ -508,8 +527,8 @@ def verdicts(led, session, source, claims):
                 "red": (CUT.search(r["fix"]) or [None, "", ""])[2]}
         r["new"] = add(led, chunk, item)
         led["chunks"][chunk]["done"] = was_done
-    if live:
-        for r in live:
+    for r in live:
+        if r["new"]:  # a claim rejected earlier on an unchanged file is left out
             blocker = r["ran"] if r["status"] == "unproven" else ""
             verdict(led, session, r["new"], "verifier", r["status"], r["priority"], blocker=blocker)
     remembered = 0
@@ -1197,7 +1216,7 @@ def _ledger_cmd(path, led, cmd, opts, flags):
         if "from" in opts:
             items = json.loads(Path(opts["from"]).read_text(encoding="utf-8"))
         ids = [add(led, opts.get("chunk", ""), item) for item in items]
-        print(" ".join(ids))
+        print(" ".join(i or "left out: rejected earlier" for i in ids))
     elif cmd == "done":
         done(led, opts.get("chunk", ""))
         print(f"chunk {opts.get('chunk')} done")
