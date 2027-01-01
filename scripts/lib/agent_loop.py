@@ -121,11 +121,6 @@ GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn co
 STEP_GAP = 60  # seconds after a drop in which no process drops the limits again: every process that sees one overload costs one step in all
 
 
-def turns() -> int:
-    """How many full validations this computer runs at once; a run naming its tests takes no turn."""
-    return limit("validationTurns")
-
-
 def builders() -> int:
     """How many builders the drain holds at once on this computer."""
     return limit("maxBuilders")
@@ -277,7 +272,7 @@ def turn(say=print):
         try:
             folder = failure_log.home() / "validate-turns"
             folder.mkdir(parents=True, exist_ok=True)
-            while not (held := next(filter(None, (smoke_runner.lock_slot(folder / f"turn-{n}") for n in range(turns()))), None)):
+            while not (held := next(filter(None, (smoke_runner.lock_slot(folder / f"turn-{n}") for n in range(limit("validationTurns")))), None)):
                 if began is None:
                     began = time.monotonic()
                     load = f" The load is above the core count. Busiest: {busiest()}." if os.getloadavg()[0] > (os.cpu_count() or 1) else ""

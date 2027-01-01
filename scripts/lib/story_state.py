@@ -102,10 +102,6 @@ def close_lines(slug: str, n: int, kinds: tuple, reason: str, answer: str) -> in
     return done
 
 
-def write_body(io, n: int, body: str) -> bool:
-    return not io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode
-
-
 def settle_write(story: Story, note: str, line: dict | None, body: str, card: str) -> str:
     """The writes of a settle move, in order, so a refusal stops the rest: the comment NOTE, the owner's queue LINE, the body, then the card.
     Returns '' once all are written, else 'comment' or 'body' for the write GitHub refused."""
@@ -115,7 +111,7 @@ def settle_write(story: Story, note: str, line: dict | None, body: str, card: st
     if line:
         from lib import drain_io  # it imports this module
         drain_io.queue(io, **line)
-    if body and not write_body(io, n, body):
+    if body and io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode:
         return "body"
     if card:
         io.set_card(n, {"status": card})

@@ -163,12 +163,6 @@ def _hook_sync_body(path: Path, epic: int, story: str) -> str:
             f"Fit: run `olivercode sync-hooks {path} --commit --story {story}` and commit the synced hook files.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
-def _close_repair_story(path: Path, number: str) -> None:
-    """Close the hook-sync story once its sync commit landed, so a drain never picks up finished work. A refused close
-    leaves it open, and the next update reuses it."""
-    board_api.gh_api(["-X", "PATCH", f"repos/{gitfiles.origin_of(path)}/issues/{number}", "-f", "state=closed"])
-
-
 def _update(root: Path, story: str | None, at: list[str]) -> int:
     """The steps of command_update. Each names itself in at[0] as it starts."""
     stuck = problem(root)
@@ -213,7 +207,8 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
         ref = None if gitfiles.changed_paths(path, ".githooks", repo_gates.RUNNER) else _repair_story(path)
         code = subprocess.run([*launcher, "sync-hooks", str(path), *(["--commit", "--story", ref] if ref else [])], env=env).returncode
         if ref and not code:  # the sync commit landed, so the story is done
-            _close_repair_story(path, ref)
+            # close the hook-sync story so a drain never picks up finished work; a refused close leaves it open, and the next update reuses it
+            board_api.gh_api(["-X", "PATCH", f"repos/{gitfiles.origin_of(path)}/issues/{ref}", "-f", "state=closed"])
         sync_code = sync_code or code
     if install_code:
         at[0] = "install"  # the first failure names the row

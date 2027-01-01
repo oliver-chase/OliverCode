@@ -193,10 +193,6 @@ def _old_base_worktree(path: Path) -> bool:
     return unchanged_since(path, time.time() - BASE_SECONDS)  # the age is read last, closest to the removal
 
 
-def _remove_worktree(path: Path) -> None:
-    placement.remove_checkout(path)  # saves a change made since it was judged, and keeps it when it cannot
-
-
 def _remove_land_log(path: Path) -> None:
     """Remove a land log, and its lock file under flock, so a lock a land holds stays.
     shortcut: a land that opened the lock just before the unlink locks a removed file, check the inode in cmd_land._claim if two lands of a story ever run."""
@@ -226,7 +222,8 @@ def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> l
 
     step = LEFT_STEP if fix else STORAGE_STEP
     kinds = ((land, "old land log(s)", _old_land_log, _remove_land_log),
-             (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
+             (worktrees, "base worktree(s) left behind", _old_base_worktree,
+              placement.remove_checkout))  # saves a change made since it was judged, and keeps it when it cannot
     found = [problem for folder, what, ours, remove in kinds
              for problem in sweep(fix, [folder], what, ours, remove, step, size)]
     from lib.maintain_state import LOG_QUIET_SECONDS, _free_lock, cut_log  # lazy: it imports this

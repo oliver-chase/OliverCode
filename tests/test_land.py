@@ -640,7 +640,7 @@ class TestLandWaitsForATurn(Base):
     def setUp(self):
         super().setUp()
         self.now = 0.0
-        p = mock.patch.object(agent_loop, "turns", return_value=1); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(agent_loop, "limit", return_value=1); p.start(); self.addCleanup(p.stop)
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
         self.held = agent_loop.turn(self.fail)
         self.held.__enter__()

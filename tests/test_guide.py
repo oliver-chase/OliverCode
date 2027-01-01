@@ -37,8 +37,8 @@ class TestTour(unittest.TestCase):
         listed = [name.split()[0] for _, names in cmd_guide.COMMAND_SETS for name in names.split(" · ")]
         self.assertEqual(sorted(cmd.split()[1] for cmd, _ in COMMANDS), sorted(listed))
         self.assertIn("promote", dict(cmd_guide.COMMAND_SETS)["Releases and documentation"].split(" · "))
-        with mock.patch.object(cli, "SPEND_CAP", 250.0):  # the guide's heads down line and the help read the one cap
-            self.assertIn("250 US dollars", cmd_guide.heads_down())
+        self.assertIn(cmd_guide.spend_cap_words(), cmd_guide.HEADS_DOWN)
+        with mock.patch.object(cli, "SPEND_CAP", 250.0):  # the help reads the one cap
             self.assertEqual(2, cli.drain_help().count("250 US dollars"))
         self.assertIn(cli.drain_help(), [desc for _, desc in COMMANDS])
         from lib.launchd import install_jobs

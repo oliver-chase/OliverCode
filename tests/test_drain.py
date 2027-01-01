@@ -428,13 +428,13 @@ class DrainCase(Patched):
         code, out = quiet(cmd_drain.command_drain, [str(cmd_drain.OC_ROOT)])
         self.assertEqual(1, code)
         self.assertIn("Engine changes are the owner's", out)
-        self.assertFalse(cmd_drain.cmd_dispatch.is_engine(temp_dir(self)))
+        self.assertFalse(cmd_drain.is_engine(temp_dir(self)))
 
     def test_the_owners_engine_branch_allows_the_build_and_lands_it_on_staging(self):
         settings = temp_dir(self) / "olivercode.local.json"
         settings.write_text('{"engineBranch": "staging"}')
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
-            self.assertFalse(cmd_drain.cmd_dispatch.is_engine(cmd_drain.OC_ROOT))
+            self.assertFalse(cmd_drain.is_engine(cmd_drain.OC_ROOT))
             self.assertEqual("staging", cmd_drain.agent_loop.default_branch(cmd_drain.OC_ROOT))
             self.assertNotEqual("staging", cmd_drain.agent_loop.default_branch(temp_dir(self)))
 
@@ -1128,7 +1128,7 @@ class StoppedRun(Patched):
         ended = []
         previous = signal.getsignal(signal.SIGTERM)
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x")), mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), \
-                mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"), mock.patch.object(cmd_drain, "drain", side_effect=stopped):
+                mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), mock.patch.object(cmd_drain, "drain", side_effect=stopped):
             code, _ = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]), exit_now=ended.append)
         self.assertEqual([130], ended)
         self.assertFalse(run_lock.path("o/r").exists())
@@ -1822,7 +1822,7 @@ class NotTheStorysFailure(DrainStubs):
         io.land = mock.Mock(side_effect=drain_io.BaseFails(BROKEN))
         io.red = ["", BROKEN]  # the base passes at the pick and fails once the story is held
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), \
-                mock.patch.object(cmd_drain.cmd_dispatch, "is_engine", return_value=False):
+                mock.patch.object(cmd_drain, "is_engine", return_value=False):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], io_factory=lambda *a, **k: io, sleep=lambda s: None)
         self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again. Run under a minute: 0 landed, 0 stopped, 0 left."), self.notify.call_args)
         self.assertEqual([BROKEN], io.asked_fix)  # with no other story to pick, the base is still checked and its fix story asked for (#1787)

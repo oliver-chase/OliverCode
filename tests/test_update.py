@@ -302,7 +302,8 @@ class UpdateSyncsIncludedRepos(unittest.TestCase):
                 mock.patch.object(update_state.repo_gates, "hooks_differ", return_value=True), \
                 mock.patch.object(update_state.gitfiles, "changed_paths", return_value=[]), \
                 mock.patch.object(update_state, "_repair_story", side_effect=lambda p: str(11 + names.index(p.name))), \
-                mock.patch.object(update_state, "_close_repair_story", side_effect=lambda p, n: closed.append((p.name, n))), \
+                mock.patch.object(update_state.gitfiles, "origin_of", side_effect=lambda p: p.name), \
+                mock.patch.object(update_state.board_api, "gh_api", side_effect=lambda a: closed.append(tuple(a[2].split("/")[1::2]))), \
                 mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
             code = update_state.command_update()
         return code, argvs, closed
@@ -347,7 +348,7 @@ class UpdateSyncsIncludedRepos(unittest.TestCase):
         with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run), \
                 mock.patch("lib.update_state.problem", return_value=None), \
                 mock.patch.object(update_state, "_repair_story", return_value="5"), \
-                mock.patch.object(update_state, "_close_repair_story"):
+                mock.patch.object(update_state.board_api, "gh_api"):
             code = update_state.command_update(story=None)
         self.assertEqual(0, code)
         self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (REPO_ROOT / "core" / "templates" / "project" / "pre-commit").read_bytes())

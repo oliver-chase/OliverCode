@@ -19,7 +19,7 @@ from lib import cli
 if __name__ == "__main__":
     cli.use_newer_python(["-m", "lib.cmd_headsdown", *sys.argv[1:]], required=True)  # before the imports below, which fail on an old Python
 
-from lib import (agent_loop, cmd_dispatch, cmd_drain, cmd_status, drain_io,
+from lib import (agent_loop, cmd_drain, cmd_status, drain_io,
                  failure_log, figures, gh_budget, intake, local_config, maintain, owner_queue, run_lock, saved_state,
                  settle_groom, settle_stopped, spend_record)  # noqa: E402
 from lib import cmd_repo  # noqa: E402
@@ -113,12 +113,6 @@ def reopen_repo(repo: dict) -> None:
         print(f"{repo['slug']} is open again.")
 
 
-def adopt_cap(record: dict) -> None:
-    """`take_written` under the record lock, so a `start` or `cap_change` is whole or not yet written."""
-    with failure_log.locked(record_path()):
-        take_written(record)
-
-
 def reap(now: float, io=None) -> dict:
     """The newest run's record. A run whose process is gone, with no drain of its repos live, has died: it is ended here as DIED, each claim its drains
     left is released (each retried when GitHub refuses it), and the report says what is left to the timeout."""
@@ -184,9 +178,9 @@ class Io:
         scope: dict[str, dict] = {}
         for name in repos:
             repo = drain_io.resolve_repo(name)
-            if repo is None or cmd_dispatch.is_engine(repo):
+            if repo is None or cmd_drain.is_engine(repo):
                 print(f"Refused: {name} is not a repo with docs/backlog-config.json."
-                      if repo is None else cmd_dispatch.ENGINE_REFUSAL)
+                      if repo is None else cmd_drain.ENGINE_REFUSAL)
                 return None
             slug = cmd_drain.slug_of(repo)
             scope.setdefault(slug, {"name": repo.name, "path": str(repo), "slug": slug,
@@ -424,7 +418,8 @@ def cap_change(amount: float, io=None) -> int:
 def check_end(io, record: dict, counted: set) -> None:
     """Read the spend, then note why the run is ending once the cap, a stop or the time is met; the first reason stays, and at the cap each drain's end time is set to now.
     Each look also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
-    adopt_cap(record)
+    with failure_log.locked(record_path()):  # a `start` or `cap_change` is whole or not yet written
+        take_written(record)
     answer_own(io, record)
     read_spend(record, counted)
     if not record["cap_reached"] and record["cap"] and record["spent"] >= record["cap"]:

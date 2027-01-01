@@ -309,7 +309,8 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("The run now holds o/a, o/b", out)
         self.assertIn("--hours, --goal are ignored", out)
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
-        cmd_headsdown.adopt_cap(running)  # the run's next look keeps the added repo
+        with cmd_headsdown.failure_log.locked(cmd_headsdown.record_path()):
+            cmd_headsdown.take_written(running)  # the run's next look keeps the added repo
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in running["repos"]])
         code, out = self.start(io, repos=self.repos[:1])  # a again while the run holds both
         self.assertEqual(1, code)

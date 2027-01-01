@@ -183,7 +183,7 @@ def shipped_features(oc_root: Path) -> dict[str, dict[str, str]]:
     for cmd, desc in COMMANDS:
         commands.setdefault(cmd.split()[1], first_sentence(desc))
     return {"commands": commands, "skills": dict(cmd_guide.skill_triggers(oc_root)),
-            "modes": {name: line for name, line in cmd_guide.MODE_LINES.items()}}
+            "modes": dict(cmd_guide.MODE_LINES)}
 
 
 def new_features(claude_dir: Path, shipped: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:

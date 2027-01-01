@@ -7,7 +7,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-from lib import brief, claims, cmd_dispatch, standard  # noqa: E402
+from lib import brief, claims, cmd_drain, standard  # noqa: E402
 
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
          "labels": [{"name": "story"}], "comments": []}
@@ -47,7 +47,8 @@ class TestForkOrigin(unittest.TestCase):
     def slug_for(self, url):
         repo = scratch_repo(temp_dir(self))
         git(repo, "remote", "add", "origin", url)
-        return cmd_dispatch.origin_slug(repo, "none/none")
+        with mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "none", "repoName": "none"}):
+            return cmd_drain.slug_of(repo)
 
     def test_the_origin_slug_reads_the_origin_remotes_repo(self):
         for url, slug in (("git@github.com:me/my-fork.git", "me/my-fork"), ("https://github.com/Own/Repo.git", "Own/Repo"),

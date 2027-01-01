@@ -102,7 +102,7 @@ def load_config(path: Path) -> dict | None:
         raise SetupError(f"{path.name} cannot be read as JSON. Fix the file or delete it, then run backlog-setup again.")
     if not isinstance(config, dict) or not (config.get("repoOwner") and config.get("repoName")):
         raise SetupError(f"{path.name} names no repoOwner and repoName. Copy shared/backlog-config.example.json over it.")
-    import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_dispatch
+    import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_drain
     if check_board_hygiene.placeholder_values(config):
         return None
     return config
