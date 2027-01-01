@@ -15,6 +15,7 @@ import _support  # noqa: E402,F401  (puts scripts/ on the path)
 import audit
 import audit_ledger
 import findings
+from test_screens import _sealed_inside
 
 sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
@@ -106,6 +107,13 @@ def collect_bodies(posted):
             return None
         posted.extend(bodies(args))
     return answer
+
+
+def story_problems(text, root):
+    """What `check_story_format.py --new` finds in `text`, less a named check that cannot run inside a builder's sandbox-exec."""
+    sealed = _sealed_inside()
+    return [p for p in check_story_format.check_body(text, root=str(root), files=True, fit=True, new=True)
+            if not (sealed and p[0].startswith("Named check"))]
 
 
 def confirm(led, fid, priority="P1"):
@@ -463,8 +471,7 @@ class Pipeline(Base):
         self.assertIn(removes + "Files area: tests/test_a.py\n", findings.body(1, [cut], ["tests/test_a.py"]))
         grp = plan_group([f["id"] for f in found[1:]])
         plan_text = lambda: findings.body(1, found[1:], ["skills/a.md"], target=str(self.target), plan=grp)
-        valid = lambda t: self.assertEqual(
-            check_story_format.check_body(t, root=str(self.target), files=True, fit=True, new=True), [])
+        valid = lambda t: self.assertEqual(story_problems(t, self.target), [])
         for part in ("Discovery: the plan step's read-roles agent",
                      "Options considered: leave it, or fix the shared counter",
                      "Existing candidates: skills/a.md, scripts/b.py",
@@ -554,6 +561,82 @@ class Pipeline(Base):
         self.assertEqual(code, 1)
         self.assertIn("not linked to #1", out)
         self.assertNotIn("board refused", out)
+
+    def file_all(self, answer):
+        """Runs `stories` with a fake gh `answer` and returns the exit code."""
+        return self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))[0]
+
+    def test_a_link_that_failed_is_made_on_the_next_run_and_no_second_issue_is_filed(self):
+        self.judged("skills/a.md:1")
+        posted, links = [], []
+
+        def answer(args, line):
+            posted.extend(bodies(args))
+            if "sub_issues" in line:
+                links.append(args)
+                return 1, "", "link refused"
+        self.assertEqual(self.file_all(answer), 1)
+        led = findings.load(self.path)
+        self.assertIn(f"<!-- audit:{led['audit']} F1 -->", posted[0])
+        number = led["findings"][0]["issue"]
+        self.assertEqual(list(led["unlinked"]), [str(number)])
+        creates = []
+        self.assertEqual(self.file_all(lambda args, line: creates.append(args) if "title=" in line else None), 0)
+        self.assertEqual(creates, [])
+        self.assertEqual(findings.load(self.path)["unlinked"], {})
+
+    def test_a_refused_story_is_kept_with_its_text_and_the_others_are_filed_then_tried_again(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2", "docs/c.md:3")
+        refuse = [True]
+
+        def answer(args, line):
+            if "check_story_format.py" in line and refuse and "defect scripts/b.py" in Path(args[2]).read_text(encoding="utf-8"):
+                return 1, "MISSING a line. Fix: add it", ""
+        self.assertEqual(self.file_all(answer), 1)
+        by_id = {f["id"]: f for f in findings.load(self.path)["findings"]}
+        self.assertEqual([bool(by_id[i]["issue"]) for i in ("F1", "F2", "F3")], [True, False, True])
+        self.assertIn("MISSING a line", by_id["F2"]["refused"])
+        self.assertNotIn("reason", by_id["F2"])
+        refuse.clear()
+        self.assertEqual(self.file_all(answer), 0)
+        self.assertTrue(findings.load(self.path)["findings"][1]["issue"])
+
+    def test_an_issue_made_by_a_run_that_stopped_is_found_by_its_mark_and_not_filed_again(self):
+        self.judged("skills/a.md:1")
+        audit_id = findings.load(self.path)["audit"]
+        calls = []
+
+        def answer(args, line):
+            calls.append(args)
+            if "--paginate" in args:
+                self.assertIn(f"<!-- audit:{audit_id} ", args[-1])
+                return 0, "150 1500 F1\n", ""
+        self.assertEqual(self.file_all(answer), 0)
+        self.assertFalse([c for c in calls if any(a.startswith("title=") for a in c)])
+        self.assertTrue(any("sub_issue_id=1500" in c for c in calls))
+        self.assertEqual(findings.load(self.path)["findings"][0]["issue"], 150)
+
+    def test_board_fields_that_failed_to_save_are_set_on_the_next_run(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        self.assertEqual(self.file_all(lambda args, line: (1, "", "board refused") if "batch_project.py" in line else None), 1)
+        self.assertEqual(sorted(findings.load(self.path)["owed"]), sorted(str(f["issue"]) for f in findings.load(self.path)["findings"]))
+        sent = []
+
+        def answer(args, line):
+            if "batch_project.py" in line:
+                sent.append(args)
+        calls = []
+        run = fake_run(calls, answer=answer)
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=run)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(findings.load(self.path)["owed"], {})
+
+    def test_a_story_for_a_repo_with_a_mockup_folder_passes_the_new_story_check(self):
+        found = [fnd("F1", "skills/a.md:1", "P1")]
+        text = findings.body(1, found, ["skills/a.md"], target=str(self.target))
+        with mock.patch.object(check_story_format.intake.gitfiles, "tracked_files", return_value=["docs/mockup/a.png"]):
+            self.assertEqual(story_problems(text, self.target), [])
 
     def test_a_story_relates_to_an_open_story_on_its_file_and_creates_the_new_files_its_fix_names(self):
         (self.target / "skills").mkdir()

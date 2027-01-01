@@ -54,6 +54,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import audit
@@ -141,7 +142,7 @@ def start(path, target, coordinator, chunks, route="whole"):
         raise Refused(f"{target} has {files} tracked files, over the {CHUNK_FILE_LIMIT} limit for one chunk. "
                       "Fix: split the whole-target audit, pass --chunks a,b,c")
     led = {"target": target, "coordinator": coordinator, "route": route, "steps": [], "next": 1,
-           "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}}
+           "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}, "audit": uuid.uuid4().hex[:12]}
     save(path, led)
     return led
 
@@ -770,6 +771,9 @@ def _tests(fs, files):
     return ", ".join(named) or "the tests that cover these files"
 
 
+NO_SCREENS = "".join(f"{name}: none, because the audit names none for this fix\n" for name in ("Screens", "Parts", "Controls"))
+
+
 def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, target=None, plan=None):
     """The one story template, for the findings `fs` of one job, each with its id, evidence and test. `near` names the open
     stories sharing a file, as Related, not blockers. `new` names the files it creates. `rewrite` is the issue number of
@@ -787,7 +791,7 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
         if stage == "zero":
             from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
             return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
-                               f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n", home)
+                               f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n", home) + NO_SCREENS
         fs = [{"id": "design", "priority": "P1", "lens": "", "defect": what, "evidence": row["evidence"],
                "fix": row["replaces"], "where": files,
                "scenario": f"The design's {row['label']} {'lands in stages' if stage else 'lands'}"}]
@@ -856,7 +860,7 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
             "Size goal: the same size or smaller; a change that grows names what its new lines buy.\n\n"
             f"{temporary}"
             f"Existing coverage checked: {coverage}.\n\n"
-            f"{fit}\n\n{discovery}{home and home + chr(10) * 2}{deletes}Repeatable: no: one set of defects, one fix.\n\n"
+            f"{fit}\n\n{discovery}{home and home + chr(10) * 2}{NO_SCREENS}\n{deletes}Repeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
             f"{_change_lines(fs, files, new)}**Do**\n{chr(10).join(_do_list(f['fix']) for f in fs)}\n\n"
             f"Tests: change {_tests(fs, files)}, run the repo's validation command before and after the fix, which shows "
@@ -889,11 +893,11 @@ def _format_gate(text, title, target):
           f"{title}: story format", target)
 
 
-def _file_design_story(text, title, body_text, target, repo, parent, labels=()):
+def _file_design_story(ctx, text, key, title, body_text, parent, labels=(), owed=None, hold=None):
     """Writes `body_text` to `text`, gates it, files it under `parent` with `labels`, and returns its issue number."""
     text.write_text(body_text, encoding="utf-8")
-    _format_gate(text, title, target)
-    return _file(repo, parent, title, text, labels)
+    _format_gate(text, title, ctx["led"]["target"])
+    return _file(ctx, parent, title, text, key, labels, owed, hold)
 
 
 def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=None):
@@ -926,9 +930,28 @@ def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=N
         print(fit.strip())
 
 
-def _epic_for(led, path, repo, epic, pri, opened):
-    """The epic a story files under: the parent while it has room, else its part-2 epic. A full epic opens its part once
-    and the ledger's parts keep it, so a stopped run reuses it. A new epic is added to opened for the board."""
+def _mark(led, key):
+    """The HTML comment a filed issue carries, so a rerun finds it by audit id and key and never files it twice."""
+    return f"<!-- audit:{led['audit']} {key} -->"
+
+
+def _marked(repo, led):
+    """{key: (issue number, issue id)} of every issue in the repo, open or closed, that carries this audit's mark."""
+    out = _gh("gh could not read the repo's issues", "api", "--paginate", f"repos/{repo}/issues?state=all&per_page=100",
+              "--jq", f'.[] | (.body // "") as $b | select($b | contains("<!-- audit:{led["audit"]} ")) | '
+                      f'"\\(.number) \\(.id) \\($b | capture("<!-- audit:{led["audit"]} (?<k>[^ ]+) -->").k)"')
+    return {key: (int(n), int(i)) for n, i, key in (line.split() for line in out.splitlines() if line.strip())}
+
+
+def _owe(led, number, status, kind, priority, size):
+    """Records the board fields a filed issue is owed, until _batch sets them."""
+    led.setdefault("owed", {})[str(number)] = {"status": status, "priority": priority, "size": size, "workType": kind}
+
+
+def _epic_for(ctx, epic, pri):
+    """The epic a story files under: the parent while it has room, else its part-2 epic. A full epic opens its part once,
+    found by its mark when the run stopped before saving it, and the ledger's parts keep it. A new part is owed its board fields."""
+    led, repo = ctx["led"], ctx["repo"]
     parts = led.setdefault("parts", {})
     cur = str(epic)
     while True:
@@ -938,14 +961,19 @@ def _epic_for(led, path, repo, epic, pri, opened):
         nxt = parts.get(cur)
         if nxt is None:
             n = len(parts) + 2
-            nxt = _gh(f"gh could not open part {n} of #{cur}", "api", "-X", "POST", f"repos/{repo}/issues",
-                      "-f", f"title={info.get('title', '')} (part {n})",
-                      "-f", f"body=Part {n} of #{cur}, which holds GitHub's limit of {SUB_ISSUE_LIMIT} sub-issues."
-                      f"\n\n{info.get('body') or ''}",
-                      "--jq", ".number").strip()
+            key = f"part:{cur}"
+            if key in ctx["known"]:
+                nxt = str(ctx["known"][key][0])
+            else:
+                old = re.sub(r"<!-- audit:.*?-->", "", info.get("body") or "")
+                nxt = _gh(f"gh could not open part {n} of #{cur}", "api", "-X", "POST", f"repos/{repo}/issues",
+                          "-f", f"title={info.get('title', '')} (part {n})",
+                          "-f", f"body=Part {n} of #{cur}, which holds GitHub's limit of {SUB_ISSUE_LIMIT} sub-issues."
+                          f"\n\n{old}\n\n{_mark(led, key)}",
+                          "--jq", ".number").strip()
             parts[cur] = nxt
-            save(path, led)  # so a failed comment does not open a second part
-            opened.append((int(nxt), pri, "XS"))
+            _owe(led, nxt, "Backlog", "Epic", pri, "XS")
+            save(ctx["path"], led)  # so a failed comment does not open a second part
             _gh(f"part {n} is #{nxt}, but the comment on #{cur} failed", "api", "-X", "POST",
                 f"repos/{repo}/issues/{cur}/comments",
                 "-f", f"body=Full at {SUB_ISSUE_LIMIT} sub-issues: new stories continue under #{nxt}.",
@@ -954,39 +982,71 @@ def _epic_for(led, path, repo, epic, pri, opened):
         cur = str(nxt)
 
 
-def _file(repo, epic, title, text, labels=()):
-    """Files the story text as an issue with `labels`, links it under the epic, and returns its number."""
-    tags = [part for label in labels for part in ("-f", f"labels[]={label}")]
-    number, ident = _gh(f"gh could not file {title!r}", "api", "-X", "POST", f"repos/{repo}/issues",
-                        "-f", f"title={title}", "-F", f"body=@{text}", *tags, "--jq", '"\\(.number) \\(.id)"').split()
-    _gh(f"#{number} is filed but not linked to #{epic}", "api", "-X", "POST",
-        f"repos/{repo}/issues/{epic}/sub_issues", "-F", f"sub_issue_id={ident}",
-        fix="link it by hand, then run again")
-    return int(number)
+def _link(ctx, number):
+    """Links a saved unlinked issue under its epic and clears it; a link GitHub says is already made counts. True when linked."""
+    led, u = ctx["led"], ctx["led"]["unlinked"][str(number)]
+    try:
+        _gh(f"#{number} is filed but not linked to #{u['epic']}", "api", "-X", "POST",
+            f"repos/{ctx['repo']}/issues/{u['epic']}/sub_issues", "-F", f"sub_issue_id={u['id']}",
+            fix="run filing again, it makes the link")
+    except Refused as e:
+        if "already" not in str(e).lower():
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return False
+    del led["unlinked"][str(number)]
+    save(ctx["path"], led)
+    return True
 
 
-def _batch(config, target, filed, opened, deletions, failed):
-    """Set the fields of the filed stories, parts and deletion stories. An earlier error is the one reported."""
-    if not (filed or opened or deletions):
+def _file(ctx, epic, title, text, key, labels=(), owed=None, hold=None):
+    """Files the story text as an issue with `labels` under `epic` and returns its number. An issue already made under
+    this audit's mark for `key` is reused. The number is saved with its epic, and the board fields it is owed, before the link
+    is made, and `hold(number)` records it where the caller keeps it, so a failed link or a stopped run loses nothing."""
+    led, repo = ctx["led"], ctx["repo"]
+    if key in ctx["known"]:
+        number, ident = ctx["known"][key]
+    else:
+        with open(text, "a", encoding="utf-8") as f:
+            f.write(f"\n{_mark(led, key)}\n")
+        tags = [part for label in labels for part in ("-f", f"labels[]={label}")]
+        number, ident = map(int, _gh(f"gh could not file {title!r}", "api", "-X", "POST", f"repos/{repo}/issues",
+                                     "-f", f"title={title}", "-F", f"body=@{text}", *tags,
+                                     "--jq", '"\\(.number) \\(.id)"').split())
+        ctx["known"][key] = (number, ident)
+    led.setdefault("unlinked", {})[str(number)] = {"id": ident, "epic": epic}
+    if owed:
+        _owe(led, number, *owed)
+    if hold:
+        hold(number)
+    save(ctx["path"], led)
+    _link(ctx, number)
+    return number
+
+
+def _batch(path, led, config, target, failed):
+    """Sets the board fields each filed story is still owed, and clears an entry only once it is set. An earlier error is the one reported."""
+    if not led.get("owed"):
         return
-    rows = [{"number": n, "fields": {"status": status, "priority": p, "size": s, "workType": kind}}
-            for group_rows, status, kind in ((filed, "Ready", "Story"), (deletions, "Backlog", "Story"),
-                                             (opened, "Backlog", "Epic"))
-            for n, p, s in group_rows]
+    rows = [{"number": int(n), "fields": fields} for n, fields in led["owed"].items()]
     cmd = [sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config)]
     r = run(cmd + ["--input", "-"], cwd=target, input=json.dumps({"issues": rows}))
     if r.returncode != 0:
         msg = (f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. "
-               "Fix: the stories are filed; run batch_project for them")
+               "Fix: the stories are filed; run filing again, it sets the fields")
         if not failed:
             raise Refused(msg)
         print(f"REFUSED: {msg}", file=sys.stderr)
+        return
+    led["owed"] = {}
+    save(path, led)
 
 
 def stories(path, led, session, epic, design=None, dry_run=False):
     """File each broken finding as a story under the epic after the format, guard and fit checks. A finding that holds an
-    issue is skipped, so a stopped run resumes; a full epic files under its part 2. A failure partway still sets the
-    board fields of what was filed.
+    issue is skipped, so a stopped run resumes; a full epic files under its part 2. Each issue's number is saved before its
+    link, and an issue made by a run that stopped is found by its mark, so none is filed twice. A story a check refuses keeps
+    its finding's `refused` text, the rest are filed, and the command exits 1 while any is refused or unlinked; a GitHub
+    failure stops the run. The board fields each story is owed stay in the ledger until they are set.
 
     `design` is the target design's keep/merge/delete rows (see the module docstring). Each delete or merge files its
     own rewrite story, read once per run and kept in the ledger's `rewrites` map so a stopped run resumes without
@@ -1011,39 +1071,45 @@ def stories(path, led, session, epic, design=None, dry_run=False):
     rewrites = led.setdefault("rewrites", {})
     stage_epics = led.setdefault("stage_epics", {})
     recorded_plan = led.get("plan")
-    groups, filed, opened, deletions, failed = group(led["findings"], recorded_plan), [], [], [], False
+    groups, failed, refused, filed, design_filed = group(led["findings"], recorded_plan), False, [], 0, 0
+    if "audit" not in led:
+        led["audit"] = uuid.uuid4().hex[:12]  # a ledger from before the mark gets its id at its first filing
+        if not dry_run:
+            save(path, led)
+    ctx = {"path": path, "led": led, "repo": repo, "known": {}}
+    if not dry_run and (groups or design):
+        ctx["known"] = _marked(repo, led)
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         text = Path(tmp) / "story.md"
         try:
+            for number in list(led.get("unlinked", {})) if not dry_run else ():
+                _link(ctx, number)
             for i, row in enumerate(design):
                 key = str(i)
                 if key in rewrites or dry_run or row["label"] == "keep":
                     continue
                 title = (row.get("title") or f"{row['label'].capitalize()} {row['what']}")[:80]
-                target = _epic_for(led, path, repo, epic, "P1", opened)
+                target = _epic_for(ctx, epic, "P1")
                 size = _design_size(led["target"], row["files"])
                 if size in ("L", "XL"):
                     stage_title = f"Stage {title}"[:80]
                     if key not in stage_epics:  # recorded before stage 0 files, so a rerun reuses it
-                        stage_epics[key] = _file_design_story(text, stage_title, body(target, None, row["files"], row=row, stage=size, target=led["target"]),
-                                                              led["target"], repo, target)
-                        save(path, led)
+                        _file_design_story(ctx, text, f"stage-epic:{key}", stage_title,
+                                           body(target, None, row["files"], row=row, stage=size, target=led["target"]), target,
+                                           owed=("Backlog", "Epic", "P1", size), hold=lambda n: stage_epics.__setitem__(key, n))
                     stage_epic = stage_epics[key]
-                    opened.append((stage_epic, "P1", size))
-                    number = _file_design_story(text, title, body(stage_epic, None, row["files"], row=row, stage="zero", target=led["target"]),
-                                                led["target"], repo, stage_epic)
-                    rewrites[key] = number
-                    save(path, led)
-                    filed.append((number, "P1", "S"))
+                    number = _file_design_story(ctx, text, f"stage-zero:{key}", title,
+                                                body(stage_epic, None, row["files"], row=row, stage="zero", target=led["target"]),
+                                                stage_epic, owed=("Ready", "Story", "P1", "S"),
+                                                hold=lambda n: rewrites.__setitem__(key, n))
                     print(f"filed #{stage_epic} as a stage epic ({size}) and #{number} as its stage 0 "
                           f"(design row {i}, Ready)")
                     continue
-                number = _file_design_story(text, title, body(target, None, row["files"], row=row, target=led["target"]), led["target"], repo, target,
-                                            labels=(HELD_LABEL,))  # the owner moves it to Ready; a heads down pass leaves it in Backlog
-                rewrites[key] = number
-                save(path, led)
-                deletions.append((number, "P1", "M"))
+                number = _file_design_story(ctx, text, f"design:{key}", title, body(target, None, row["files"], row=row, target=led["target"]),
+                                            target, labels=(HELD_LABEL,),  # the owner moves it to Ready; a heads down pass leaves it in Backlog
+                                            owed=("Backlog", "Story", "P1", "M"), hold=lambda n: rewrites.__setitem__(key, n))
+                design_filed += 1
                 print(f"filed #{number} {title} (design row {i}, Backlog)")
             for fs in groups:
                 f = fs[0]
@@ -1061,24 +1127,35 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     save(path, led)
                     print(f"{ids} held by rewrite #{rewrite}, no patch story filed")
                     continue
-                target = epic if dry_run else _epic_for(led, path, repo, epic, pri, opened)
-                _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite, plan=plan_group)
+                target = epic if dry_run else _epic_for(ctx, epic, pri)
+                try:
+                    _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite, plan=plan_group)
+                except Refused as e:  # a format, name or fit refusal holds this story alone; the next run tries it again
+                    for x in fs:
+                        if not dry_run:
+                            x["refused"] = str(e)
+                    refused.append(f"{ids}: {e}")
+                    if not dry_run:
+                        save(path, led)
+                    continue
                 if dry_run:
                     print(f"{ids} | {_folder(f)} | {title} | {pri} | {_size(fs)} | {', '.join(files)}")
                     continue
-                number = _file(repo, target, title, text)
-                for x in fs:
-                    file_issue(led, session, x["id"], number)
-                save(path, led)
-                filed.append((number, pri, _size(fs)))
+                number = _file(ctx, target, title, text, ",".join(x["id"] for x in fs), owed=("Ready", "Story", pri, _size(fs)),
+                               hold=lambda n: [x.update(issue=n) or x.pop("refused", None) for x in fs])
+                filed += 1
                 print(f"filed #{number} {title} ({ids}, {pri}, {_size(fs)})")
         except BaseException:
             failed = True
             raise
         finally:
-            _batch(config, led["target"], filed, opened, deletions, failed)
-    verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed) + len(deletions)} issues"
+            if not dry_run:
+                _batch(path, led, config, led["target"], failed or bool(refused or led.get("unlinked")))
+    verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {filed + design_filed} issues"
     print(f"stories: {len(groups)} {verb}, {sum(map(len, groups))} findings, {time.perf_counter() - t0:.2f}s")
+    unlinked = [f"#{n} is filed but not linked to #{u['epic']}" for n, u in led.get("unlinked", {}).items()]
+    if refused or unlinked:
+        raise Refused("; ".join(refused + unlinked) + ". Fix: change what is refused or link what is unlinked, then run filing again")
 
 
 def _report_cli(path, led, opts, flags):
