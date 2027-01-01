@@ -129,6 +129,8 @@ def load(path):
     led = saved_state.read(p)  # an unreadable ledger under the home is set aside first
     if not led:
         raise Refused(f"the ledger at {path} cannot be read. Fix: run start first")
+    if "steps" not in led:  # a record from before the steps were kept is a finished audit of the whole target, so start keeps it and a new audit begins
+        led.update(route="whole", steps=["report"])
     return led
 
 

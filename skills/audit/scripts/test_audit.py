@@ -156,6 +156,15 @@ class ReadCommand(RunBase):
         _, new, _ = self.run_audit()
         self.assertEqual((["F1"], 1), ([f["id"] for f in new["findings"]], len(list(path.parent.glob("AUDIT-FINDINGS-*.json")))))
 
+    def test_a_ledger_from_before_the_steps_is_kept_under_a_dated_name_and_a_new_audit_starts(self):
+        path = self.ledger({})
+        old = json.loads(path.read_text())
+        del old["steps"], old["route"]
+        findings.save(str(path), old)
+        _, new, _ = self.run_audit("s2")
+        kept = list(path.parent.glob("AUDIT-FINDINGS-*.json"))
+        self.assertEqual(("s2", 1, ["F1"]), (new["coordinator"], len(kept), [f["id"] for f in json.loads(kept[0].read_text())["findings"]]))
+
     def test_an_open_audit_of_another_session_is_refused_with_that_sessions_name(self):
         findings.start(str(findings.ledger_path(self.target)), str(self.target), "chat-1", ["b1"])
         out = io.StringIO()
