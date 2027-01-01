@@ -215,6 +215,7 @@ Every repo that `sync-hooks` or `olivercode bootstrap` manages gets one pre-push
 | WIP subject | A push that sends a commit whose subject starts with WIP. Reword the commit after validating, or save the work with `olivercode wip` |
 | Personal address | In a public repo, a push of an unpublished commit that carries your personal address ("Personal addresses") |
 | Validated on record | A push to the default branch, `main` or `master`, whose tree has no passing validation under 7 days old (`olivercode validated check`). `OLIVERCODE_ALLOW_UNVALIDATED_PUSH=1` overrides it |
+| Validated, no OliverCode | On a computer with no OliverCode (no launcher, no `~/.claude/.olivercode-install.json`, no `OLIVERCODE_LAUNCHER`), the same push runs the repo's `scripts/validate.sh` and goes through only when it passes. It needs a clean checkout at the commit pushed, and refuses with what to do when either is missing or the repo has no `scripts/validate.sh`. A computer with OliverCode and a broken launcher is still refused with the two commands that repair it |
 
 The secret patterns live once in `core/hooks/secret-patterns.sh`, and `scripts/build-hooks.py` builds them into both the commit gate and the push hook. The pre-push hook also refuses a push of any branch other than the default (`ALLOW_BRANCH_PUSH=1` overrides one command).
 

@@ -236,6 +236,22 @@ class BootstrapOutput(unittest.TestCase):
         template = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
         self.assertEqual(template.read_bytes(), hook.read_bytes())
         self.assertTrue(os.access(hook, os.X_OK))
+        # With no OliverCode on the path the bootstrapped repo validates, commits and pushes to main.
+        self.skip_test_runner()
+        remote = scratch_repo(self.tmp / "remote.git", bare=True)
+        git(self.repo, "remote", "set-url", "origin", str(remote))
+        git(self.repo, "config", "core.hooksPath", ".githooks")
+        env = {**self.env, "PATH": "/usr/bin:/bin:/usr/local/bin", "OLIVERCODE_HOME": str(self.home / "none")}
+        for name in ("OLIVERCODE_LAUNCHER", "OLIVERCODE_ALLOW_UNVALIDATED_PUSH"):
+            env.pop(name, None)
+        run = lambda *cmd: subprocess.run(cmd, cwd=self.repo, env=env, capture_output=True, text=True)
+        self.assertEqual(0, run("bash", "scripts/validate.sh").returncode)
+        run("git", "add", "-A")
+        commit = run("git", "commit", "-q", "-m", "Bootstrap (#1)")
+        self.assertEqual(0, commit.returncode, commit.stdout + commit.stderr)
+        pushed = run("git", "push", "origin", "HEAD:main")
+        self.assertEqual(0, pushed.returncode, pushed.stdout + pushed.stderr)
+        self.assertIn("Gate 5 passed (scripts/validate.sh, no olivercode)", pushed.stdout + pushed.stderr)
 
 
 class TestBootstrapWithoutOrigin(unittest.TestCase):

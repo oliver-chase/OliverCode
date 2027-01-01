@@ -164,6 +164,28 @@ fi
 echo "[pre-push] Gate 5/5: passing validation on record for a push to the default branch..."
 if [ -z "$DEFAULT_SHAS" ]; then
   echo "  Gate 5 not needed (no push to the default branch)."
+elif [ ! -x "$LAUNCHER" ] && [ -z "${OLIVERCODE_LAUNCHER:-}" ] && [ ! -e "$HOME/.claude/.olivercode-install.json" ]; then
+  # No olivercode on this computer: the repo's own scripts/validate.sh speaks for the pushed commit.
+  for sha in $DEFAULT_SHAS; do
+    if [ "$sha" != "$(git rev-parse HEAD)" ] || [ -n "$(git status --porcelain)" ]; then
+      echo "  BLOCKED: with no olivercode here, Gate 5 runs scripts/validate.sh, which needs a clean checkout at the commit pushed ($sha)."
+      echo "  Fix: commit or stash your changes and check out the commit you push."
+      VIOLATIONS=$((VIOLATIONS + 1))
+    elif [ ! -f scripts/validate.sh ]; then
+      echo "  BLOCKED: no olivercode here and the repo has no scripts/validate.sh to check the commit with."
+      echo "  Fix: add scripts/validate.sh, or install olivercode and run olivercode bootstrap."
+      VIOLATIONS=$((VIOLATIONS + 1))
+    elif ! bash scripts/validate.sh </dev/null; then
+      echo "  BLOCKED: scripts/validate.sh failed on $sha. The failed check is named above."
+      VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+    [ $VIOLATIONS -gt 0 ] && break
+  done
+  if [ $VIOLATIONS -gt 0 ]; then
+    echo "PUSH BLOCKED: scripts/validate.sh does not pass for the commit pushed to the default branch."
+    exit 1
+  fi
+  echo "  Gate 5 passed (scripts/validate.sh, no olivercode)."
 elif [ ! -x "$LAUNCHER" ]; then
   echo "  BLOCKED: no olivercode launcher resolves, so Gate 5 cannot check for a passing validation."
   echo "  Fix: ln -sf <path to your olivercode checkout>/scripts/olivercode /usr/local/bin/olivercode"

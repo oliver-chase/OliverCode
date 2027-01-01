@@ -106,25 +106,59 @@ class PrePush(unittest.TestCase):
                     (self.assertNotIn if word.startswith("!") else self.assertIn)(word.lstrip("!"), out)
 
     def test_the_launcher_is_never_taken_from_the_repo_being_pushed(self):
+        home = self.tmp / "home"
+        # With no install record and no launcher setting, the repo's own scripts/validate.sh speaks for the push.
+        base = self.git("rev-parse", "HEAD").stdout.strip()
+        for code, validate, dirty, pushed, words in ((0, "exit 0", False, None, ["checking", "Gate 5 passed"]),
+                                                      (1, "echo FAILED-CHECK; exit 1", False, None, ["FAILED-CHECK", "scripts/validate.sh failed"]),
+                                                      (1, "exit 0", True, None, ["clean checkout", "commit or stash"]),
+                                                      (1, "exit 0", False, base, ["clean checkout", "check out the commit"]),
+                                                      (1, None, False, None, ["no scripts/validate.sh"])):
+            with self.subTest(validate=validate, dirty=dirty, pushed=pushed):
+                self.setUp()
+                planted = self.work / "scripts" / "olivercode"
+                planted.parent.mkdir(exist_ok=True)
+                planted.write_text("#!/bin/sh\ntouch ran\nexit 0\n")
+                planted.chmod(0o755)
+                if validate:
+                    (self.work / "scripts" / "validate.sh").write_text(f"echo checking\n{validate}\n")
+                self.git("add", "scripts")
+                self.git("commit", "-q", "-m", "scripts")
+                if dirty:
+                    (self.work / "a.txt").write_text("changed\n")
+                sha = pushed or self.git("rev-parse", "HEAD").stdout.strip()
+                home.mkdir(exist_ok=True)
+                got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
+                                         HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
+                self.assertEqual(code, got, out)
+                for word in words:
+                    self.assertIn(word, out)
+                self.assertFalse((self.work / "ran").exists())
+        self.setUp()
         planted = self.work / "scripts" / "olivercode"
-        planted.parent.mkdir()
+        planted.parent.mkdir(exist_ok=True)
         planted.write_text("#!/bin/sh\ntouch ran\nexit 0\n")
         planted.chmod(0o755)
-        home = self.tmp / "home"
-        home.mkdir()
+        (home / ".claude").mkdir(parents=True, exist_ok=True)
+        (home / ".claude" / ".olivercode-install.json").write_text("{}")
         sha = self.git("rev-parse", "HEAD").stdout.strip()
         got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
                                  HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
         self.assertEqual(1, got, out)
         self.assertIn("PUSH BLOCKED: the launcher is missing.", out)
         self.assertFalse((self.work / "ran").exists())
+        # A launcher setting that points nowhere is refused the same way.
+        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin",
+                                 OLIVERCODE_LAUNCHER=str(self.tmp / "none"))
+        self.assertEqual(1, got, out)
+        self.assertIn("export OLIVERCODE_LAUNCHER", out)
         # A linked CLAUDE.md still names the launcher, and the hook runs that one.
         install = self.tmp / "install"
         (install / "scripts").mkdir(parents=True)
         linked = install / "scripts" / "olivercode"
         linked.write_text(f"#!/bin/sh\ntouch {install}/used\nexit 0\n")
         linked.chmod(0o755)
-        (home / ".claude").mkdir()
+        (home / ".claude").mkdir(exist_ok=True)
         (home / ".claude" / "CLAUDE.md").symlink_to(install / "CLAUDE.md")
         got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
                                  HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
