@@ -1,5 +1,5 @@
 """What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
-repeated-blocker report and the issues filed over REST. Standard library only."""
+repeated-blocker report and the issues filed over REST. Uses the lib helpers for the log, budget, board and config."""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, statu
 from lib.board_api import epic_of, file_story
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT, backlog_config
-
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
 
 SECURITY = re.compile(r"secret|credential|leak|vulnerab|security|data loss|lose data|lost data", re.I)
@@ -344,6 +342,7 @@ def public_text(text: str, limit: int) -> str:
 
 def covering_base(line: str, issues: list[dict]) -> list[int]:
     """The open stories by the repo's own people that carry a failing base's LINE, or the mark of the story filed for it."""
+    sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
     from log_action import own_people  # noqa: PLC0415
     mark = signature("base", line)
     return [i["number"] for i in issues if own_people(i) and any(found in f"{i.get('title')}\n{i.get('body')}" for found in (line, mark))]

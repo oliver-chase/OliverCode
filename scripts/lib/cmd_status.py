@@ -1,5 +1,5 @@
-"""Launcher command `watch` and the figures it shares with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
-When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and `olivercode report --run` prints it on request."""
+"""Launcher commands `watch` and `where` (where things stand, from local logs, claims and the owner queue) and the figures they share with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
+The needs-you and landings text that cmd_owner, cmd_land and report_days import lives here too. When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and `olivercode report --run` prints it on request."""
 
 from __future__ import annotations
 

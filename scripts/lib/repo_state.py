@@ -112,8 +112,8 @@ def skipped(name: str, repo_path: Path | str) -> bool:
 
 
 def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
-    """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
-    a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
+    """(commits the checkout trails origin/BRANCH by, its state): 'clean' when it is on BRANCH with no edits and no local commits, so
+    a fast-forward is safe, else 'edited', 'diverged' or 'off main' (off BRANCH, the literal callers compare). Fetches first when asked."""
     if fetch:
         gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
     behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)

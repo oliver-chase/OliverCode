@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Record an agent action on its story as an issue comment.
-Usage: log_action.py --config CONFIG --story N (--check-claim | --agent NAME --role builder --commit HASH --files N --result TEXT) [--dry-run]; exits 2 on a bad argument or commit, 1 on a refusal or failed post.
+Usage: log_action.py (--config CONFIG | --repo OWNER/NAME) --story N (--check-claim | (--agent NAME | --agent-from-commit) --role builder --commit HASH --files N --result TEXT) [--dry-run]; exits 2 on a bad argument or commit, 1 on a refusal or failed post.
 """
 import argparse
 import datetime
