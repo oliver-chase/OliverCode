@@ -591,19 +591,16 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         self.assertEqual("mine", link.read_text())
 
     def test_the_role_agent_is_linked_and_lists_only_read_grep_glob_tools(self):
-        agents = ["read-roles"]
+        source = REPO_ROOT / "core" / "agents" / "read-roles.md"  # the real file: a removed tools line fails here
+        self.assertEqual(["tools: Read, Grep, Glob"], [line for line in source.read_text().splitlines() if line.startswith("tools:")])
         agents_dir = self.root / "core" / "agents"
         agents_dir.mkdir(parents=True, exist_ok=True)
-        for agent in agents:
-            source = agents_dir / f"{agent}.md"
-            source.write_text(f"---\nname: {agent}\ntools: Read, Grep, Glob\n---\n")
+        shutil.copy(source, agents_dir / source.name)
         claude_dir = self._claude()
         self.assertEqual(cmd_install.command_install(self.root), 0)
-        for agent in agents:
-            link = claude_dir / "agents" / f"{agent}.md"
-            self.assertEqual(link.resolve(), (agents_dir / f"{agent}.md").resolve())
-            content = link.read_text()
-            self.assertIn("tools: Read, Grep, Glob", content, f"{agent}.md does not have correct tools line")
+        link = claude_dir / "agents" / source.name
+        self.assertEqual(link.resolve(), (agents_dir / source.name).resolve())
+        self.assertIn("tools: Read, Grep, Glob", link.read_text())
 
     def test_core_hooksPath_is_never_set_outside_this_checkout_or_over_the_owners_own_value(self):
         git(self.root, "config", "core.hooksPath", ".git/hooks")

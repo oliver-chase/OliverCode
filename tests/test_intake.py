@@ -94,7 +94,7 @@ class TestFit(unittest.TestCase):
         fetch.assert_called_once_with("fork/OliverCode")
 
     def test_files_area_reads_each_form_of_path_and_in_area_takes_the_listed_ones_and_every_test_file(self):  # #1680, #1748
-        spaced = "Operations Vault/01 - Skills/scripts/validate.sh"
+        spaced = "Example Vault/01 - Skills/scripts/validate.sh"
         for text, want in (("Files area: .env.example, .github/workflows/ci.yml\n", [".env.example", ".github/workflows/ci.yml"]),  # dot paths keep their dot
                            ("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n", [".env.example", ".github/workflows/ci.yml", ".env"]),
                            (f"Files area: `{spaced}`, README.md\n", [spaced, "README.md"]),  # a backticked path with spaces is one entry
@@ -104,7 +104,7 @@ class TestFit(unittest.TestCase):
         # a test file never counts as scope creep: a module's test often has another name (cmd_status.py is tested in test_status.py) or covers a neighbour
         # (the weakened-test check still guards it), and an unlisted code file is outside
         area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
-        for path, held, want in ((spaced, [spaced, "README.md"], True), ("Operations Vault/other.sh", [spaced, "README.md"], False),
+        for path, held, want in ((spaced, [spaced, "README.md"], True), ("Example Vault/other.sh", [spaced, "README.md"], False),
                                  *((p, area, True) for p in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
                                                              "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py",
                                                              "src/test/java/FooTest.java", "spec/foo_spec.rb", "Tests/FooTests.cs", "tests/FooTest.php")),

@@ -220,6 +220,7 @@ class StandardsTally(HealthBase):
                 mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
                 mock.patch.object(repo_state, "repos_under_root", return_value=[self.repo]), \
                 mock.patch.object(health_standards, "stopped_hook", return_value=stopped) as hook, \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]), \
                 mock.patch.object(gh_budget, "blocked_until", return_value=1e12 if held else 0.0), \
                 mock.patch.object(repo_state, "repo_visibility", return_value=(visibility, "")) as seen:
             result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
@@ -856,10 +857,11 @@ class InstallSettings(HealthBase):
 
 class BudgetLine(ScratchHome):
     def health(self, within, text):
-        still = ("_check_remotes_resolve", "_check_branch_rules","_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep", "_check_gh_version")  # live machine readings
+        live = ("_check_remotes_resolve", "_check_branch_rules", "_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep",
+                "_check_gh_version", "_check_gh_auth", "_check_error_epic", "_check_standards", "_check_git_identity")  # checks that read this machine or GitHub
         with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
                 mock.patch.object(context_budget, "report", return_value=(within, text)), \
-                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=[]) for name in still}):
+                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=[]) for name in live}):
             return quiet(cmd_health.command_health)[1]
 
     def test_an_over_budget_report_fails_and_names_the_largest_files(self):
@@ -956,19 +958,18 @@ class ParallelStandardsChecks(HealthBase):
             self.repos.append((f"repo{i}", repo))
 
     def test_parallel_reads_overlap_between_repos(self):
-        """Reads for different repos start in parallel, not serially."""
-        import time
-        read_times = []
-        read_lock = threading.Lock()
+        """Reads for different repos start in parallel: each read waits at a barrier for every other repo, so a serial run breaks it."""
+        meet, broken = threading.Barrier(len(self.repos), timeout=5), []
 
-        def track_time(*args, **kwargs):
-            with read_lock:
-                read_times.append(time.time())
-            time.sleep(0.01)  # simulate network delay
+        def meet_other(*args, **kwargs):
+            try:
+                meet.wait()
+            except threading.BrokenBarrierError:
+                broken.append(True)
             return []
 
         with mock.patch.object(health_standards, "install_linked", return_value=True), \
-                mock.patch.object(health_standards, "file_gaps", side_effect=track_time), \
+                mock.patch.object(health_standards, "file_gaps", side_effect=meet_other), \
                 mock.patch.object(health_standards, "_github_gaps", return_value=[]), \
                 mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
                 mock.patch.object(repo_state, "origin", return_value=None), \
@@ -976,11 +977,7 @@ class ParallelStandardsChecks(HealthBase):
                 mock.patch.object(health_standards, "stopped_hook", return_value=None), \
                 mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)):
             looked(lambda: health_standards._check_standards(self.oc, {}))
-        # With parallel execution, times should be close together (all within ~20ms)
-        # With serial execution, they'd be ~30ms apart
-        self.assertGreaterEqual(len(read_times), 2)
-        time_spread = max(read_times) - min(read_times)
-        self.assertLess(time_spread, 0.025, "Reads should overlap, not run serially")
+        self.assertEqual([], broken, "Reads should overlap, not run serially")
 
     def test_results_are_reported_in_repo_order(self):
         """Results appear in the same order as repos were filtered."""
@@ -1045,8 +1042,10 @@ class ParallelStandardsChecks(HealthBase):
                 mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=counting_read), \
                 mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=[]):
             _, text = looked(lambda: health_standards._check_standards(self.oc, {}))
-        # At least first read should succeed, and at least one should fail
+        # The pool starts eight repos at once; the ninth and tenth start only after one finishes, which is after the stop is set, so they read nothing
         self.assertGreaterEqual(len(read_times), 2)
+        self.assertLess(len(read_times), len(repos))
+        self.assertIn("so the check is skipped", text)
 
     def test_a_rate_limit_is_recorded_even_after_another_failure(self):
         """Rate limits are recorded when encountered, even if another error happened before."""
