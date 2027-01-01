@@ -823,10 +823,11 @@ class DrainCase(Patched):
         audit = issue(1, "Read with the audit skill.", title="Audit the repo")
         self.assertEqual([True, False], [drain_story.is_audit(audit), drain_story.is_audit(issue(2, "audit skill"))])
 
-        def drain(steps):
-            led = {"route": "whole", "steps": list(steps), "findings": []}
+        def drain(steps, unread=None, **extra):
+            led = {"route": "whole", "steps": list(steps), "findings": [], **extra}
             io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
-            with mock.patch.object(drain_story.audit, "run", return_value=("/h/ledger.json", led, {})), mock.patch.object(drain_story.audit, "file_findings"), \
+            with mock.patch.object(drain_story.audit, "run", return_value=("/h/ledger.json", led, unread or {})), mock.patch.object(drain_story.audit, "file_findings"), \
+                    mock.patch.object(drain_story.findings, "ledger_path", return_value=Path("/no/ledger.json")), \
                     mock.patch.object(drain_story.audit, "close"), mock.patch.object(drain_story.findings, "load", return_value=led), mock.patch.object(drain_story.findings, "save"), \
                     mock.patch.object(drain_story.findings, "report_full", return_value=("0 findings, 0 dropped or unproven.", [])), \
                     mock.patch.object(drain_story.owner_queue, "save_found") as found:
@@ -837,14 +838,28 @@ class DrainCase(Patched):
         io, _ = drain([s for s in steps if s != "system"])  # a step is missing: no builder, and the comment names it
         self.assertEqual(([], [1]), (io.started, io.kept))
         self.assertIn("Missing: system", io.comments[0][1])
+        io, _ = drain(steps[:2], {"a.py": "the reader failed: timed out"}, unsaved=[{"finding": {"defect": "a bug"}, "reason": "unknown lens '3 Accuracy'"}])  # a stopped audit names each gap and why
+        for part in ("unread a.py: the reader failed: timed out", "unknown lens '3 Accuracy'", "a bug"):
+            self.assertIn(part, io.comments[0][1])
         io, led = drain(steps)  # every step ran: the report is posted and its step recorded
         self.assertEqual(([1], "report"), (io.started, led["steps"][-1]))
         self.assertIn("0 findings, 0 dropped or unproven", io.comments[0][1])
         io = FakeIo([audit])
-        with mock.patch.object(drain_story.audit, "run", side_effect=drain_story.audit.Refused("held by session 'chat'")):
+        with mock.patch.object(drain_story.audit, "run", side_effect=drain_story.audit.Refused("held by session 'chat'")), \
+                mock.patch.object(drain_story.findings, "ledger_path", return_value=Path("/no/ledger.json")):
             self.run_drain(io)
         self.assertEqual(([], [1]), (io.started, [n for n, _ in io.comments]))
         self.assertIn("held by session 'chat'", io.comments[0][1])
+
+    def test_an_audit_story_whose_report_is_recorded_and_not_reopened_reads_no_file_again_and_posts_the_finished_report(self):
+        audit = issue(1, "Read with the audit skill.", title="Audit the repo")
+        led = {"route": "whole", "steps": list(drain_story.audit.LEDGER_STEPS), "findings": [], "coordinator": "story-1"}
+        io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
+        with mock.patch.object(drain_story.audit, "run", side_effect=AssertionError("a file was read again")), mock.patch.object(drain_story.audit, "close"), \
+                mock.patch.object(drain_story.findings, "ledger_path", return_value=Path(__file__)), mock.patch.object(drain_story.findings, "load", return_value=led), \
+                mock.patch.object(drain_story.findings, "report_full", return_value=("the finished report", [])):
+            self.run_drain(io)
+        self.assertIn("the finished report", io.comments[0][1])
 
     def test_a_policy_stopped_builder_is_not_restarted_and_the_owner_hears_once(self):
         stop = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "scripts/lib/x.py:4 owner identifier", "file": "scripts/lib/x.py"}

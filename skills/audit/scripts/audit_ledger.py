@@ -45,8 +45,10 @@ def _common_dir(path):
 
 
 def ledger_file(repo):
-    """The ledger's file. An audit run in a linked worktree of the target's repo, such as its story worktree, writes the
-    ledger there, so the record lands with the story and never dirties the installed checkout. Else it is the target's own."""
+    """The ledger's file. A target that is a linked worktree, such as a story's, keeps its own, whichever checkout the command started from,
+    and so does an audit run in a linked worktree of the target's repo: the record lands with the story and never dirties the installed checkout."""
+    if git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip() != _common_dir(repo):
+        return Path(repo) / LEDGER
     here = git(".", "rev-parse", "--show-toplevel").strip()
     if here and Path(here).resolve() != Path(repo).resolve() and _common_dir(here) == _common_dir(repo):
         return Path(here) / LEDGER
@@ -169,11 +171,18 @@ def differs_from_head(repo):
     return set(p for p in git(repo, "diff", "--no-renames", "--name-only", "-z", "HEAD").split("\0") if p)
 
 
+def unmarkable(repo, paths):
+    """{path: why} for the listed paths `mark` will not record."""
+    now, dirty = blobs(repo), differs_from_head(repo)
+    return {p: "it is not at HEAD" if p not in now else "it has an uncommitted change" for p in paths if p not in now or p in dirty}
+
+
 def mark(repo, paths, findings=None, today=None):
     """Record each listed path that exists at HEAD and has no uncommitted change, and return how many were recorded. With `findings`,
     also add a run line holding today's date, the finding count and the number of files read."""
-    now, have, dirty = blobs(repo), read_ledger(repo), differs_from_head(repo)
-    recorded = [p for p in paths if p in now and p not in dirty]
+    now, have = blobs(repo), read_ledger(repo)
+    no = unmarkable(repo, paths)
+    recorded = [p for p in paths if p not in no]
     for p in recorded:
         have[p] = now[p]
     run = None

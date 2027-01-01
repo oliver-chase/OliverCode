@@ -151,6 +151,20 @@ class LedgerTest(unittest.TestCase):
         status = git(root, "status", "--porcelain").stdout
         self.assertEqual(status, "")
 
+    def test_a_story_worktree_marked_from_the_installed_checkouts_folder_keeps_its_own_record(self):
+        import os
+        root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n"})
+        wt = temp_dir(self) / "story"
+        git(root, "worktree", "add", "-q", "-b", "story", str(wt))
+        before = os.getcwd()
+        os.chdir(root)  # the drain starts in the installed checkout
+        try:
+            audit_ledger.mark(wt, ["a.py"])
+        finally:
+            os.chdir(before)
+        self.assertEqual(([], False), (audit_ledger.pending(wt), (root / audit_ledger.LEDGER).exists()))
+        self.assertTrue((wt / audit_ledger.LEDGER).is_file())
+
     def test_a_rejected_claim_is_reported_until_the_file_changes_and_survives_marks(self):
         root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n", "b.py": "y = 2\n"})
         self.assertTrue(audit_ledger.reject(root, "a.py", "Wrong count!"))

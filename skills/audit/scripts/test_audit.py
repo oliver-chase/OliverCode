@@ -99,10 +99,13 @@ class RunBase(unittest.TestCase):
         self.target = Path(self.tmp.name) / "repo"
         (self.target / "docs").mkdir(parents=True)
         (self.target / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r"}))
+        self.dirty, self.emptied = set(), []
         self.marked, self.prompts, self.reply = [], [], {"code": 0, "cost_usd": 0.5, "structured": {"findings": [], "unread": []}}
         self.enterContext(mock.patch.object(audit.audit_ledger, "batches", lambda repo, size: [([f], 1) for f in ("a.py", "b.py") if f not in self.marked]))
         self.enterContext(mock.patch.object(audit.audit_ledger, "pending", lambda repo: [f for f in ("a.py", "b.py") if f not in self.marked]))
-        self.enterContext(mock.patch.object(audit.audit_ledger, "mark", lambda repo, paths: self.marked.extend(paths)))
+        self.enterContext(mock.patch.object(audit.audit_ledger, "mark", lambda repo, paths: self.marked.extend(p for p in paths if p not in self.dirty)))
+        self.enterContext(mock.patch.object(audit.audit_ledger, "unmarkable", lambda repo, paths: {p: "it has an uncommitted change" for p in paths if p in self.dirty}))
+        self.enterContext(mock.patch.object(audit.audit_ledger, "write_ledger", lambda repo, entries: (self.emptied.append(1), self.marked.clear())))
         self.enterContext(mock.patch.object(audit.load_guard, "advice", lambda load, cores: (1, True)))
         self.enterContext(mock.patch.object(audit.load_guard, "audit_reader_limit", lambda: 1))
         self.enterContext(mock.patch("lib.model.run_cli", lambda prompt, *a, **k: self.prompts.append(prompt) or self.reply))
@@ -209,6 +212,41 @@ class ReadCommand(RunBase):
         row = led["findings"][0]
         self.assertEqual(("unproven", None), (row["verdict"]["status"], row["priority"]))
         self.assertIn("tests/test_a.py::test_keep", row["verdict"]["blocker"])
+
+
+class KeepsWhatItFinds(RunBase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(audit, "_whole", lambda *a: None))
+
+    def test_a_finding_the_record_refuses_is_kept_whole_with_its_reason_and_the_five_others_are_saved(self):
+        self.marked.append("b.py")  # one batch is pending
+        bad = {**finding(), "lens": "3 Accuracy", "priority": "P3"}
+        self.reply = {**self.reply, "structured": {"findings": [finding() for _ in range(5)] + [bad], "unread": []}}
+        _, led, left = self.run_audit()
+        self.assertEqual((5, {}, ["b.py", "a.py"]), (len(led["findings"]), left, self.marked))
+        (kept,) = led["unsaved"]
+        self.assertEqual(bad, kept["finding"])
+        self.assertIn("priority 'P3'", kept["reason"])
+
+    def test_an_unread_file_a_failed_reader_an_outside_name_and_a_dirty_file_are_named_and_the_findings_that_came_back_are_saved(self):
+        self.dirty = {"a.py"}
+        self.reply = {**self.reply, "structured": {"findings": [finding()], "unread": ["c.py"]}}  # c.py is in no batch
+        _, led, left = self.run_audit()
+        self.assertEqual((2, {"a.py": "it named an unread file outside its batch", "b.py": "it named an unread file outside its batch"}, []), (len(led["findings"]), left, self.marked))
+        self.reply = {**self.reply, "structured": {"findings": [finding()], "unread": []}}
+        _, led, left = self.run_audit()
+        self.assertEqual(({"a.py": "it has an uncommitted change"}, ["b.py"]), (left, self.marked))
+
+    def test_everything_empties_the_file_lines_once_for_each_audit_and_a_run_after_a_stop_reads_only_what_was_left(self):
+        stops = iter(["", "the limit"])
+        self.marked.append("a.py")  # read by an earlier audit
+        _, _, left = audit.run(self.target, "s1", stop=lambda: next(stops), everything=True)
+        self.assertEqual(({"b.py": "the limit"}, ["a.py"], 1), (left, self.marked, len(self.emptied)))  # the emptied record was read again from a.py
+        self.prompts.clear()
+        audit.run(self.target, "s1", everything=True)
+        self.assertEqual((["a.py", "b.py"], 1, 1), (self.marked, len(self.emptied), len(self.prompts)))
+        self.assertTrue(findings.load(str(findings.ledger_path(self.target)))["everything"])
 
 
 class SystemStep(RunBase):

@@ -96,9 +96,10 @@ FIGURE = re.compile(r"\d")
 # shortcut: a flagged test area is a file of 300+ lines where a fifth of the lines repeat; tune once audits show the cut
 AREA_LINES, AREA_REPEAT = 300, 5
 # a test cut's fix names each duplicate FILE::test or FILE::Class::test, then the test kept for it
-CUT = re.compile(r"([\w./-]+\.py::[\w:]+).*?([\w./-]+\.py::[\w:]+)", re.S)
+TEST_ID = r"[\w./-]+\.(?:py|js|mjs)::[\w:]+"  # a test in any test file the repo has
+CUT = re.compile(f"({TEST_ID}).*?({TEST_ID})", re.S)
 # a test cut's red field: the kept test, FILE::test or FILE::Class::test
-KEPT_TEST = re.compile(r"[\w./-]+\.py::[\w:]+")
+KEPT_TEST = re.compile(TEST_ID)
 # a where entry's function, when the verifier wrote FILE:LINE::FUNCTION
 FUNC = re.compile(r"::([\w.]+)")
 # a figure written as saved or removed lines in a finding's fix or evidence, for the story's Size
@@ -475,8 +476,11 @@ def _path(where):
 
 
 def _config(target):
-    """A target's backlog config file and its contents, {} when there is no file."""
+    """A target's backlog config file and its contents, {} when there is no file. A worktree with none reads the main checkout's."""
+    from lib import local_config
     config = Path(target) / "docs" / "backlog-config.json"
+    if not config.exists():
+        config = local_config.main_checkout_config(target) or config
     return config, json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
 
 

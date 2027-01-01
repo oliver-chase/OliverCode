@@ -150,6 +150,13 @@ class Base(unittest.TestCase):
 
 
 class OneLedger(Base):
+    def test_a_worktree_with_no_backlog_config_reads_the_main_checkouts(self):
+        from _support import linked_worktree
+        main, work = linked_worktree(tempfile.mkdtemp())
+        (main / "docs").mkdir()
+        (main / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "r"}')  # not tracked, so the worktree has none
+        self.assertEqual("o/r", findings._slug(work)[1])
+
     def test_two_sessions_that_add_at_once_keep_both_findings_under_different_numbers(self):
         real_add, codes = findings.add, []
 
@@ -371,6 +378,8 @@ class Verdicts(Base):
         self.assertRefused(findings.add, self.led, "skills", {**cut, "red": ""})
         self.assertRefused(findings.add, self.led, "skills", {**cut, "red": "test_keep"})
         findings.add(self.led, "skills", cut)
+        self.assertEqual(["web/a.test.mjs::suite::case"], findings.KEPT_TEST.findall("kept web/a.test.mjs::suite::case"))
+        self.assertEqual(("web/a.test.js::x", "web/b.test.js::y"), findings.CUT.search("cut web/a.test.js::x, kept web/b.test.js::y").groups())
         confirmed = (self.led, "lead", "F2", "reader", "confirmed", "P2")
         findings.verdict(*confirmed)  # no failing run: unproven, its blocker names the run
         self.assertEqual("unproven", findings._find(self.led, "F2")["verdict"]["status"])

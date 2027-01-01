@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import failure_log, gitfiles, limits, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
+from lib import failure_log, gitfiles, limits, local_config, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
 from lib.usage_sessions import json_objects  # noqa: F401 -- the one JSON line reader, re-exported for cmd_status and report_days
 from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # noqa: F401 -- re-exported: the loop's callers read the run log through it
 from lib.gitfiles import default_branch, is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
@@ -607,9 +607,9 @@ def default_branch_config(cwd: str, key: str):
     shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
     text = shown.stdout if shown.returncode == 0 else None
     if text is None and gitfiles.run(cwd, "check-ignore", "-q", "docs/backlog-config.json").returncode == 0:
-        common = gitfiles.run(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        main = local_config.main_checkout_config(cwd)
         try:
-            text = (Path(common.stdout.strip()).parent / "docs" / "backlog-config.json").read_text() if common.returncode == 0 else None
+            text = main.read_text() if main else None
         except OSError:
             text = None
     try:

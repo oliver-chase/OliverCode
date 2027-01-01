@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The audit's steps, in the order SKILL.md's procedure runs them, the chat's pointer to them, and the one command that reads the files.
 STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` checks before any filing or report.
-    audit.py run TARGET --session S [--story N] [--focus cuts|screens|security]   # read every pending file in waves, save each finding in the ledger, then mark the files read
+    audit.py run TARGET --session S [--story N] [--focus cuts|screens|security] [--all]   # read every pending file in waves, save each finding in the ledger, then mark the files read
         # and have a fresh checker per file judge every finding that has no verdict (the verify step); with no focus, once no file is pending, it then
         # records the map and outcome steps, runs the leftover search and cut measure (cut), the app (screens) and one reader over the findings, those results,
         # docs/SYSTEM-MAP.md and docs/PRODUCT.md (system), whose findings a fresh checker judges; last it files what was confirmed (file_findings)
@@ -131,15 +131,20 @@ READ_LINES = 3000  # lines one reader takes
 
 
 def _shape():
-    """The JSON a reader's reply must fit: its findings, one object with findings.FIELDS, and the files it did not finish."""
+    """The JSON a reader's reply must fit: its findings, one object with findings.FIELDS, and the files it did not finish.
+    The lens and priority are the values findings.add takes, `where` lists FILE:LINE entries, and `red` names the kept test of a test necessity finding."""
     import findings
-    item = {"type": "object", "properties": {f: {"type": "string"} for f in findings.FIELDS}, "required": list(findings.FIELDS)}
+    props = {f: {"type": "string"} for f in findings.FIELDS}
+    props |= {"lens": {"type": "string", "enum": list(findings.LENSES)}, "priority": {"type": "string", "enum": list(findings.SCALE)},
+              "where": {"type": "array", "items": {"type": "string"}}, "red": {"type": "string"}}
+    item = {"type": "object", "properties": props, "required": list(findings.FIELDS)}
     return {"type": "object", "properties": {"findings": {"type": "array", "items": item}, "unread": {"type": "array", "items": {"type": "string"}}},
             "required": ["findings", "unread"]}
 
 
 def _keep_findings(path, found):
-    """Add a batch's findings to the ledger at PATH under its first chunk still reading, or a new one, and close that chunk. Nothing is saved when one finding is refused."""
+    """Add a batch's findings to the ledger at PATH under its first chunk still reading, or a new one, and close that chunk.
+    A finding the ledger refuses is kept whole with its reason in the ledger's `unsaved` list, and the others are saved."""
     import findings
     from lib import owner_queue
     with failure_log.locked(Path(path)):
@@ -149,28 +154,36 @@ def _keep_findings(path, found):
             chunk = f"b{len(led['chunks']) + 1}"
             led["chunks"][chunk] = {"done": False}
         for item in found:
-            findings.add(led, chunk, {k: f"withheld, it quotes a secret: read {item['where']}" if k != "where" and owner_queue.holds_secret(str(v)) else v for k, v in item.items()})
+            item = item if isinstance(item, dict) else {"finding": item}
+            item = {k: f"withheld, it quotes a secret: read {item.get('where')}" if k != "where" and owner_queue.holds_secret(str(v)) else v for k, v in item.items()}
+            try:
+                findings.add(led, chunk, item)
+            except (findings.Refused, TypeError, KeyError, IndexError, AttributeError) as exc:
+                led.setdefault("unsaved", []).append({"finding": item, "reason": str(exc)})
         findings.done(led, chunk)
         findings.save(path, led)
 
 
 def _kept(target, path, files, reply):
-    """{file: why} for the files of one batch a reader left pending. Its findings are saved before its files are marked read."""
+    """{file: why} for the files of one batch a reader left pending. A reply that came back has its findings saved before its files are marked read,
+    and a file audit_ledger.mark would not record stays pending with its reason."""
     import findings
     got = reply.get("structured")
     ok = isinstance(got, dict) and isinstance(got.get("findings"), list) and isinstance(got.get("unread"), list)
-    why = (reply.get("error") or (f"the reader exited {reply['code']}" if reply.get("code") else "")
-           or ("" if ok else "its reply was not the findings shape")
-           or ("it named an unread file outside its batch" if any(f not in files for f in got["unread"]) else ""))
-    if not why:
+    why = reply.get("error") or (f"the reader exited {reply['code']}" if reply.get("code") else "") or ("" if ok else "its reply was not the findings shape")
+    if ok:
         try:
             _keep_findings(path, got["findings"])
-        except (findings.Refused, OSError, TypeError, KeyError) as exc:
-            why = f"its findings were not saved: {exc}"
+        except (findings.Refused, OSError) as exc:
+            why = why or f"its findings were not saved: {exc}"
+    if not why and any(f not in files for f in got["unread"]):
+        why = "it named an unread file outside its batch"
     if why:
         return {f: why for f in files}
-    audit_ledger.mark(target, [f for f in files if f not in got["unread"]])
-    return {f: "the reader left it unread" for f in got["unread"]}
+    read = [f for f in files if f not in got["unread"]]
+    no = audit_ledger.unmarkable(target, read)
+    audit_ledger.mark(target, read)
+    return {**{f: "the reader left it unread" for f in got["unread"]}, **no}
 
 
 def read_files(target, path, session, batches, story=None, stop=lambda: ""):
@@ -211,13 +224,14 @@ CHECK_PROMPT = ("You are checking audit findings against this repo's code. Make 
                 "For each finding below, read the code it names and give one verdict by its id: confirmed, with its priority P0, P1 or P2 "
                 "and the evidence you read; unproven, with the blocker that stopped the proof (a test run you cannot make is one, and so is "
                 "an owner's decision on a release, permission, spending, public or account change, or an outside write); "
-                "or rejected, when the code does not have the fault. A cut or a deletion is confirmed, not unproven, when the code shows it.\n\n")
+                "or rejected, when the code does not have the fault. A confirmed verdict needs a priority and an unproven one a blocker; any other priority is -. A cut or a deletion is confirmed, not unproven, when the code shows it.\n\n")
 
 
 def _verdict_shape():
     """The JSON a checker's reply must fit: one verdict for each finding it judged."""
+    import findings
     field = {"type": "string"}
-    item = {"type": "object", "properties": {**{k: field for k in ("id", "priority", "blocker", "evidence")}, "status": {"type": "string", "enum": ["confirmed", "unproven", "rejected"]}},
+    item = {"type": "object", "properties": {**{k: field for k in ("id", "blocker", "evidence")}, "priority": {"type": "string", "enum": [*findings.SCALE, "-"]}, "status": {"type": "string", "enum": ["confirmed", "unproven", "rejected"]}},
             "required": ["id", "status"]}
     return {"type": "object", "properties": {"verdicts": {"type": "array", "items": item}}, "required": ["verdicts"]}
 
@@ -334,7 +348,7 @@ def _plan_shape():
     """The JSON the grouping reader's reply must fit: one group for each root cause, and the open stories that already hold a finding."""
     import findings
     text, num = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
-    group = {"type": "object", "properties": {k: num if k == "ids" else text for k in findings.PLAN_KEYS}, "required": list(findings.PLAN_KEYS)}
+    group = {"type": "object", "properties": {k: num if k == "ids" else {"type": "string", "enum": list(findings.SCALE)} if k == "priority" else text for k in findings.PLAN_KEYS}, "required": list(findings.PLAN_KEYS)}
     held = {"type": "object", "properties": {"id": text, "story": {"type": "integer"}}, "required": ["id", "story"]}
     return {"type": "object", "properties": {"groups": {"type": "array", "items": group}, "covered": {"type": "array", "items": held}},
             "required": ["groups", "covered"]}
@@ -409,21 +423,29 @@ def _whole(target, path, session, story, stop):
     verify(target, path, session, story, stop)
 
 
-def run(target, session, story=None, route="whole", stop=lambda: ""):
+def run(target, session, story=None, route="whole", stop=lambda: "", everything=False):
     """Read TARGET's pending files into its ledger and return (ledger path, ledger, {file: why} left pending). A finished ledger is set aside and a new one starts; an open one of another session is refused.
+    `everything` empties the file lines first, once for each audit, so every tracked file is read and a run after a stop reads only what the first left.
     The map and outcome steps are recorded first on the route that owes them, the read step once no file is pending; then the verify step runs its checkers (see verify) and the whole-target route goes on to _whole."""
     import findings
     if not session:
         raise Refused("no session id given. Fix: pass --session with the chat's own session id")
-    batches = [files for files, _ in audit_ledger.batches(target, READ_LINES)]
     try:
         path = findings.ledger_path(target)
         with failure_log.locked(path):
             led = findings.load(path) if path.exists() else {}
             if led and "report" not in led["steps"] and led["coordinator"] != session:
                 raise Refused(f"{path} is held by session {led['coordinator']!r}, not {session!r}. Fix: run it from that session, or finish that audit first")
-            if not led or "report" in led["steps"]:
-                findings.start(str(path), str(target), session, [f"b{i}" for i in range(1, len(batches) + 1)] or ["b1"], route)
+            fresh = not led or "report" in led["steps"]
+            emptied = everything and (fresh or not led.get("everything"))
+            if emptied:
+                audit_ledger.write_ledger(target, {})
+            batches = [files for files, _ in audit_ledger.batches(target, READ_LINES)]
+            if fresh:
+                led = findings.start(str(path), str(target), session, [f"b{i}" for i in range(1, len(batches) + 1)] or ["b1"], route)
+            if emptied:
+                led["everything"] = True
+                findings.save(path, led)
         for step in ("map", "outcome"):
             _record(path, session, step)
         left = read_files(target, str(path), session, batches, story, stop)
@@ -442,7 +464,8 @@ def run(target, session, story=None, route="whole", stop=lambda: ""):
 
 
 def main(argv):
-    args = argv[1:]
+    everything = "--all" in argv
+    args = [a for a in argv[1:] if a != "--all"]
     if len(args) < 2 or args[0] != "run":
         print(__doc__.strip())
         return 2
@@ -450,12 +473,14 @@ def main(argv):
     try:
         if opts.get("--focus", "") not in ("", *FOCUS):
             raise Refused(f"focus {opts['--focus']!r} is not one of {', '.join(FOCUS)}. Fix: pass --focus with one of them, or none")
-        path, led, left = run(args[1], opts.get("--session", ""), opts.get("--story"), FOCUS.get(opts.get("--focus", ""), "whole"))
+        path, led, left = run(args[1], opts.get("--session", ""), opts.get("--story"), FOCUS.get(opts.get("--focus", ""), "whole"), everything=everything)
     except Refused as exc:
         print(f"REFUSED: {exc}")
         return 1
     for file, why in left.items():
         print(f"unread: {file}: {why}")
+    for item in led.get("unsaved", []):
+        print(f"unsaved: {item['reason']}: {item['finding']}")
     unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
     if unjudged:
         print(f"unjudged: {', '.join(unjudged)}. Run again to check them")
