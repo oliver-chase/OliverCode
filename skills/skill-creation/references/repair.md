@@ -10,7 +10,7 @@ Take the skill folder from the owner. When the owner gives a skill name, look fo
 
 A conversion removes the `portable: "false"` line from the frontmatter before this step, so the scan reads the skill. Run the scan and checker from Portability in `SKILL.md` on `<folder>`.
 
-`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs, and it reports each cache folder. The checker's scope is the rules its `--baseline` output prints. Record the count of rows per rule. This is the before number.
+`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. The scan prints each blocker as a row with the fix it needs, and it reports each cache folder. The checker's scope is the rules its `--baseline` output prints. Record the count of rows per rule. This is the before number.
 
 ## 3. Read the judgment rules
 

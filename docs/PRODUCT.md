@@ -16,9 +16,9 @@ Waiting for the owner. Proposed: stories landed on the staging branch, where the
 
 ## Users
 
-- **Owner**: files requests in chat, answers the decisions the queue holds and confirms this brief.
-- **Builder, reader and audit agents**: build each story, read the change before it lands and audit a repo's jobs against this brief.
-- **Anyone who installs OliverCode on their own repos**: files requests in chat and runs the drain on their own project, with their own stack, hooks and habits.
+- **Owner**: files requests in chat, answers the decisions the queue holds and confirms this brief
+- **Builder, reader and audit agents**: build each story, read the change before it lands and audit a repo's jobs against this brief
+- **Anyone who installs OliverCode on their own repos**: files requests in chat and runs the drain on their own project, with their own stack, hooks and habits
 
 ## Data sources
 
@@ -30,18 +30,18 @@ echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s origin/staging 
 
 ## Constraints
 
-- Runs on the owner's signed-in Claude Code subscription, with no API key and no per-token billing.
-- A drain stops starting work after 100 US dollars of spend at API prices, or the cap the owner sets, and every heads down run, a goal run too, holds that cap unless the owner says `--no-cap`.
-- Runs on macOS and Linux with git, bash, python3 3.12 or newer, gh and the Claude Code CLI.
-- GitHub calls stay within the shared budget.
-- Machine paths and personal values stay out of shared files, and go in `olivercode.local.json`, which is gitignored.
+- Runs on the owner's signed-in Claude Code subscription, with no API key and no per-token billing
+- A drain stops starting work after 100 US dollars of spend at API prices, or the cap the owner sets, and every heads down run, a goal run too, holds that cap unless the owner says `--no-cap`
+- Runs on macOS and Linux with git, bash, python3 3.12 or newer, gh and the Claude Code CLI
+- GitHub calls stay within the shared budget
+- Machine paths and personal values stay out of shared files, and go in `olivercode.local.json`, which is gitignored
 
 ## Decision rights
 
-- **Goal, metric and priorities**: owner.
-- **Feature and rewrite stories**: owner files the request, the drain builds it, and a fresh reader checks each medium or larger change.
-- **Tech choices inside a story**: the builder chooses the recommended option and records the reason in the commit message.
-- **What stays with the owner**: the list under "Brief" in `docs/BUILDER-RULES.md`, owner only. Owner-gated work goes to the owner, through the owner queue.
+- **Goal, metric and priorities**: owner
+- **Feature and rewrite stories**: owner files the request, the drain builds it, and a fresh reader checks each medium or larger change
+- **Tech choices inside a story**: the builder chooses the recommended option and records the reason in the commit message
+- **What stays with the owner**: the list under "Brief" in `docs/BUILDER-RULES.md`, owner only. Owner-gated work goes to the owner, through the owner queue
 
 ## Scope test
 

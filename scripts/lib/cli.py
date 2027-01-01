@@ -166,7 +166,7 @@ def drain_help() -> str:
 
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
-    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
+    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels, commit-msg hook, error epic (errorEpic), core.hooksPath and delete branch after merge, and asks first before adding a branch rule on GitHub. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
     ("olivercode repos", "Choose, once, which repos under repoRoot this machine governs: an archived repo is excluded with no "
      "question, every other repo and the repair question are asked once and saved in olivercode.local.json as includedRepos, "
      "excludedRepos and repairIncluded, so update and maintain read the saved answers and ask nothing. Run it again to see or "

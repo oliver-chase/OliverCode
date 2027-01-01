@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static scan for dangling skill and file references.
 
-Two dangling-reference checks run by default. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
+Four checks run by default, two of them dangling-reference checks. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
   - dangling-skill-reference (SKILL-REF-1): a skill named as a skill that resolves to no real
     skill. A removed or retitled sibling skill leaves exactly this behind.
   - dangling-file-reference (SKILL-FILE-REF-1): a backticked file name or run

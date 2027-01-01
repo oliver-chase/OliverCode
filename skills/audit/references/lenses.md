@@ -115,9 +115,7 @@ Code, config, docs and tests that still serve a replaced version. A path a later
 - Run `python3 "$OC/scripts/lib/repo_checks.py" legacy <target>`: each code line serving a replaced version, with its file, line, kind and the `#story` or commit it cites, or "none cited". A scan that errors stops the audit and the report names it. The scan reads code only, so the reader covers docs and tests
 - Six kinds: an old format still read or written; a removed command, flag or option still named or handled; a deprecated name still accepted; a fallback for a record that lacks a newer key; a mode kept only for the previous behavior; a doc or test that describes a replaced design
 - Keep what still serves someone: a fallback for a record a user may still hold, and a mode a live caller still selects, are not leftovers (name the record or caller). A protection (lens 5) is never filed
-- A finding names its replacement; the story gives a command that shows the old version before the removal and its absence after
-
-- Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal
+- Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal; the story gives a command that shows the old version before the removal and its absence after
 
 ## 12. Script candidates
 
