@@ -193,12 +193,24 @@ class ScreenTest(unittest.TestCase):
                           "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken, 0 not judged"], rows)
 
     def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
-        stuck_helper = "import subprocess\nimport time\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n    return x + 1\n\ndef g():\n    return 2\n"
+        pids = Path(tempfile.mkdtemp()).resolve() / "pids.txt"
+        self.addCleanup(shutil.rmtree, pids.parent)
+        stuck_helper = ("import subprocess\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n"
+                        f"    with open({str(pids)!r}, 'a') as out:\n        out.write(str(p.pid) + '\\n')\n"
+                        "    return x + 1\n\ndef g():\n    return 2\n")
         stuck_tests = ("import unittest\nimport helper_mod\n\n\nclass Stuck(unittest.TestCase):\n"
                        "    def test_hangs_with_child(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
                        "    def test_covers_same(self):\n        self.assertEqual(helper_mod.f(2), 3)\n")
+        start = time.monotonic()
         code, rows, _ = screen({"helper_mod.py": stuck_helper, "test_pair.py": stuck_tests}, mutations=True)
+        elapsed = time.monotonic() - start
         self.assertEqual(0, code)
+        self.assertLess(elapsed, 100, "the run must end before the child's 100-second sleep")  # the child would hold the run open until then
+        spawned = pids.read_text().split()
+        self.assertTrue(spawned, "the helper never started its child")
+        for pid in spawned:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid), 0)
 
     def test_story_prints_a_story_body_with_spare_tests_and_their_covers(self):
         code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, ("overlap", "--story"))

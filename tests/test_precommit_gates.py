@@ -220,7 +220,10 @@ class TestPublicHook(GateHarness):
         with open(self.tmp / "moved.txt", "a", encoding="utf-8") as f:
             f.write("TOKEN=ghp_" + "b" * 36 + "\n")
         git(self.tmp, "add", "moved.txt")
-        self.assertBlocked("secret")
+        result = self.assertBlocked("secret")
+        output = result.stdout + result.stderr
+        self.assertIn("potential secret leak(s) found", output)
+        self.assertIn("BLOCKED: moved.txt matches secret pattern", output)
 
 
 # Personal addresses, built at runtime under the reserved .example ending: mine and an outside contributor's.

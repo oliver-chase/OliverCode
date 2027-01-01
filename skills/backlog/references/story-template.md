@@ -98,6 +98,12 @@ Feature: Backups that watch themselves
 3. Test a restore every month
 
 Priority: P1. Size: M. Work type: Epic.
+
+Discovery: the plan is one alert path for every backup job: a search of the repo found no job that reads an exit status, so one shared alert serves all of them.
+
+Options considered: one alert per backup job, versus one shared alert path every job calls on a non-zero exit; the shared path was picked because a fix lands in one place.
+
+Measure: backups with a same-day owner alert on failure, from the alert log, over 30 days, target 100%.
 ````
 
 ## A job over size M

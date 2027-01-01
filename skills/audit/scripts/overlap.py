@@ -57,12 +57,24 @@ def covered(test, root, children=None):
 
     suite = unittest.TestSuite([test])
     result = unittest.TestResult()
-    with mock.patch("subprocess.Popen", wraps=subprocess.Popen) as popen:
+    real_popen = subprocess.Popen
+    started = []
+
+    def spawn(*args, **kwargs):
+        child = real_popen(*args, **kwargs)
+        started.append(child)
+        return child
+
+    with mock.patch("subprocess.Popen", side_effect=spawn) as popen:
         sys.settrace(tracer)
         try:
             suite.run(result)  # a suite runs setUpModule and setUpClass, which a bare case does not
         finally:
             sys.settrace(None)
+    for child in started:  # a child the test left running would outlive the screen and hold its output open
+        if child.poll() is None:
+            child.kill()  # shortcut: kills the direct child only, upgrade to a process group when a test starts grandchildren
+            child.wait()
     for call in popen.call_args_list:
         args = call.args[0] if call.args else call.kwargs.get("args", ())
         argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else list(args)
