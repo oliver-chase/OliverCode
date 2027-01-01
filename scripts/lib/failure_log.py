@@ -91,11 +91,14 @@ def write_private(path: Path, text: str | bytes) -> None:
     os.replace(tmp, path)
 
 
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
 def stamp(at: float | None = None) -> str:
     """The UTC second a log line carries, now or AT. Stamps of one format compare as text,
     so a window of lines is read by comparing them."""
     when = datetime.now(timezone.utc) if at is None else datetime.fromtimestamp(at, timezone.utc)
-    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return when.strftime(STAMP)
 
 
 def record(gate: str, reason: str, repo: str = "") -> None:

@@ -166,7 +166,7 @@ def install_jobs() -> tuple[Job, ...]:
             "Sends the GitHub writes queued during a rate limit"),
         Job("daily maintenance job", MAINTAIN_LABEL, "maintain", "daily at 06:30",
             "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, "
-            "the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. "
+            "the jobs of removed commands, and stale locks, unread files, old log lines and old land logs in ~/.olivercode. "
             "The full list is in docs/REFERENCE.md. Turn the job off with `olivercode maintain --unschedule`",
             "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and, with dailyRepoChanges on, adopted "
             "repos stop being repaired",

@@ -3,12 +3,12 @@ repeated-blocker report and the issues filed over REST. Uses the lib helpers for
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, status_rows
@@ -61,7 +61,7 @@ def guard_exists(gate: str) -> bool:
 def repeated_blockers(repeats=None) -> list[str]:
     """One report line for each blocker the failure log holds 3 or more times, from a guard the tree still has, whose latest block is under 24 hours old. It files and edits nothing."""
     repeats = failure_log.repeated() if repeats is None else repeats
-    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")  # stamps of one format compare as text
+    cutoff = failure_log.stamp(time.time() - 86400)  # stamps of one format compare as text
     return [f"{gate}: {reason}"[:100] + f" blocked {len(times)} times, latest {times[-1]}"
             for (gate, reason), times in sorted(repeats.items()) if guard_exists(gate) and times[-1] >= cutoff]
 

@@ -903,7 +903,7 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
 
 def report(problems: list[Problem], fix: bool) -> int:
     """Log every step to maintenance.log and the failure log once, and print and queue only a step DECISION names, with its recommendation, so a run that needs nothing prints nothing."""
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = failure_log.stamp()
     lines = [f"OliverCode maintain {stamp} ({'fixing' if fix else 'checking only'})",
              f"  interpreter: {sys.executable} ({sys.version_info[0]}.{sys.version_info[1]})"]
     left, asked = 0, []

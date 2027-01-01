@@ -18,7 +18,7 @@ MAX_AGE = timedelta(days=7)
 KEPT_BASE_AGE = timedelta(minutes=15)
 BASE_PASS_AGE = timedelta(hours=1)
 OVERRIDE = "OLIVERCODE_ALLOW_UNVALIDATED_PUSH"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
+STAMP = failure_log.STAMP
 
 
 def path() -> Path:

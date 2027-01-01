@@ -69,7 +69,7 @@ FILES: dict[str, Row] = {
     **_rows("object", "run_lock", "removed by maintain when its run is gone", "runs/*.json"),
     **_rows("object", "cmd_stop, run_lock", "removed by resume", "stopped"),
     **_rows("object", "run_lock", "stops lapse after 8 hours, and resume removes them", "stopped-repos"),
-    **_rows("text", "cmd_land", "14 days, by storage.prune", "land/*"),
+    **_rows("text", "cmd_land", "storage.LOG_SECONDS, by storage.prune", "land/*"),
     **_rows("folder", "wip", "30 days", "wip-restore/*", days=30),
     **_rows("folder", "placement", "rescuedDays, the owner's setting", "rescued/*", loses=True),
     **_rows("folder", "failure_log.cut, placement, maintain, cmd_install", "kept on purpose", "backups/*", loses=True),

@@ -641,7 +641,7 @@ class Io:
 
     def holds(self, seconds: int) -> dict[int, set]:
         """{story: what held or landed it} in this repo's run-log rows of the last `seconds`."""
-        held, since = {}, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+        held, since = {}, failure_log.stamp(time.time() - seconds)
         for row in agent_loop.run_log_rows():
             story = re.fullmatch(r"story-(\d+)(-review)?", str(row.get("story")))
             if story and row.get("at", "") >= since and row.get("slug") == self.slug:

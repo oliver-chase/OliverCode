@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from lib import cmd_status, failure_log, figures, gh_budget, local_config, saved_state, status_rows, usage_sessions
@@ -21,7 +21,7 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
     out = gh_budget.run(["api", "-X", "GET", "search/issues", "--jq", ".total_count", "-f", f"q={q}"])
     return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
 def _utc_range(first: float) -> str:
-    stamps = [datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamps = [failure_log.stamp(at)
               for at in (first, first + 86399)]
     return f"{stamps[0]}..{stamps[1]}"
 def _window(day: str) -> tuple[float, float]:

@@ -347,7 +347,7 @@ def _retention(fix: bool, hub: Path, repos: tuple | list = ()) -> list[Problem]:
         replaced = bool(copy) and not CUT_BACKUP.fullmatch(p.name) and newest.get(copy[1], p.name) != p.name
         return replaced or unchanged_since(p, time.time() - LOG_SECONDS)
 
-    return early + sweep(fix, [hub], "backup(s) replaced or past 14 days", ours, remove_temp, BACKUP_STEP,
+    return early + sweep(fix, [hub], f"backup(s) replaced or past {LOG_SECONDS // 86400} days", ours, remove_temp, BACKUP_STEP,
                          lambda paths: f" ({readable(_size(paths))})")
 
 
