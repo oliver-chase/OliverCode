@@ -36,6 +36,8 @@ class LedgerTest(unittest.TestCase):
         listing.write_text("a.py\n")
         self.assertEqual(audit_ledger.main(["audit_ledger.py", str(root), "--mark", str(listing), "--findings", "2"]), 0)
         self.assertEqual(len(audit_ledger.run_lines(root)), 3)
+        with self.assertRaises(audit_ledger.GitError):  # a git fault is never read as nothing pending
+            audit_ledger.pending(temp_dir(self))
 
     def test_a_non_ascii_path_is_listed_and_marked_by_its_real_name(self):
         name = "AI\u2019s plan \u2014 v2.md"

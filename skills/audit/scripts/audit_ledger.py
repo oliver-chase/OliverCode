@@ -20,7 +20,7 @@ import re
 import sys
 from pathlib import Path
 
-from _fleet import git, scan_root
+from _fleet import GitError, git, scan_root
 from portability import text_of
 
 LEDGER = "docs/AUDITED.txt"
@@ -28,11 +28,11 @@ SKIP = (LEDGER,)
 
 
 def blobs(repo):
-    """{path: blob hash} for every file at HEAD."""
+    """{path: blob hash} for every file at HEAD. Raises GitError when git cannot list them, so a git fault is never read as nothing left to read."""
     out = {}
     # -z keeps a non-ASCII path as its real name; without it git prints an octal-quoted form
     # that a --mark listing of real names never matches.
-    for line in git(repo, "ls-tree", "-r", "-z", "HEAD").split("\0"):
+    for line in git(repo, "ls-tree", "-r", "-z", "HEAD", strict=True).split("\0"):
         if "\t" not in line:
             continue
         meta, path = line.split("\t", 1)

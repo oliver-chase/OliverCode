@@ -121,6 +121,7 @@ def confirm(led, fid, priority="P1"):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(audit_ledger, "blobs", lambda repo: {}))  # these targets are no git repos
         self.tmp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.tmp.name) / "audits" / "owner__repo" / "AUDIT-FINDINGS.json")
         self.led = findings.start(self.path, "repo", "lead", ["skills", "scripts"])

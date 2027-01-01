@@ -82,6 +82,15 @@ class LiveCheck(unittest.TestCase):
                     for entry in entries:
                         self.assertIn(f"hook entry {entry} {script}", proof)
                     settings.unlink()
+            with self.subTest("a merge commit that brings a hook script still needs its entry"):
+                base = self.git(oc, "rev-parse", "HEAD")
+                self.git(oc, "checkout", "-q", "-b", "side")
+                self.commit(oc, "scripts/hooks/wip_save.py", "y")
+                self.git(oc, "checkout", "-q", "-")
+                self.commit(oc, "other.txt", "z")
+                self.git(oc, "merge", "-q", "--no-ff", "-m", "merge", "side")
+                reason, _ = lc.live_check([self.git(oc, "rev-parse", "HEAD")], oc, settings=settings)
+                self.assertIn("wip_save.py is not in", reason)
 
         with self.subTest("a job story needs the job loaded and names its label"):
             oc = self.fresh_oc()

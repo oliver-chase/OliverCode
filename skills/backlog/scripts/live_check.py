@@ -79,7 +79,7 @@ def live_check(commits, oc, update=run_update, loaded=launchd.loaded, settings=N
                 "run `olivercode update` there and fix what it reports"), None
     head = gitfiles.run(oc, "rev-parse", "--short", "HEAD").stdout.strip()
     proof = [f"installed checkout {head} holds {', '.join(c[:10] for c in commits)}"]
-    files = {f for c in commits for f in gitfiles.run(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split()}
+    files = {f for c in commits for f in gitfiles.run(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", c).stdout.split()}
     settings = settings or Path.home() / ".claude" / "settings.json"
     managed = {script for _, _, script in claude_settings.MANAGED}
     changed = {Path(f).name for f in files if f.startswith("scripts/hooks/")} & managed

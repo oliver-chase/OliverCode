@@ -64,9 +64,20 @@ def accepted(repo):
     return {(k, w.strip('"')) for k, w in ACCEPTED.findall(read(repo, ACCEPTED_FILE))}
 
 
-def git(repo, *args):
-    """The output of `git -C repo ...`, a byte that is not UTF-8 replaced, or "" when git fails."""
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
+class GitError(RuntimeError):
+    pass
+
+
+def git(repo, *args, strict=False):
+    """The output of `git -C repo ...`, a byte that is not UTF-8 replaced, or "" when git fails. `strict` raises GitError with git's message instead."""
+    try:
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
+    except OSError as exc:
+        if strict:
+            raise GitError(f"git {args[0]} could not run in {repo}: {exc}") from exc
+        return ""
+    if done.returncode != 0 and strict:
+        raise GitError(f"git {args[0]} failed in {repo} ({done.returncode}): {done.stderr.strip()[-200:]}")
     return done.stdout if done.returncode == 0 else ""
 
 

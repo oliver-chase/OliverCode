@@ -102,6 +102,7 @@ class RunBase(unittest.TestCase):
         self.dirty, self.emptied = set(), []
         self.marked, self.prompts, self.reply = [], [], {"code": 0, "cost_usd": 0.5, "structured": {"findings": [], "unread": []}}
         self.enterContext(mock.patch.object(audit.audit_ledger, "batches", lambda repo, size: [([f], 1) for f in ("a.py", "b.py") if f not in self.marked]))
+        self.enterContext(mock.patch.object(audit.audit_ledger, "blobs", lambda repo: {}))  # the target is no git repo
         self.enterContext(mock.patch.object(audit.audit_ledger, "pending", lambda repo: [f for f in ("a.py", "b.py") if f not in self.marked]))
         self.enterContext(mock.patch.object(audit.audit_ledger, "mark", lambda repo, paths: self.marked.extend(p for p in paths if p not in self.dirty)))
         self.enterContext(mock.patch.object(audit.audit_ledger, "unmarkable", lambda repo, paths: {p: "it has an uncommitted change" for p in paths if p in self.dirty}))

@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 sys.path.insert(1, str(Path(__file__).resolve().parents[3] / "scripts"))
 import audit_ledger  # noqa: E402
+from _fleet import GitError  # noqa: E402
 import failure_log  # noqa: E402
 import load_guard  # noqa: E402
 import saved_state  # noqa: E402
@@ -494,6 +495,8 @@ def run(target, session, story=None, route="whole", stop=lambda: "", everything=
                 _whole(target, path, session, story, stop)
     except findings.Refused as exc:
         raise Refused(str(exc)) from exc
+    except GitError as exc:
+        raise Refused(f"{exc}. Fix: make {target} a readable git repo with a commit") from exc
     return path, findings.load(path), left
 
 
