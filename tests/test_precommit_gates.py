@@ -169,6 +169,8 @@ PUBLIC = [
     ({}, PII_EXEMPT, {"other.py": HOME_PATH}, 1, []),
     ({}, {}, {**PII_EXEMPT, "fixtures/home.py": HOME_PATH}, 1, []),
     ({}, {}, {".githooks/pre-commit": "# an address such as git@github.com is explained here\n"}, 0, []),
+    # Only the three generated hooks go unread: a repo's own hook file is scanned like any other.
+    ({}, {}, {".githooks/pre-commit.local": HOME_PATH}, 1, ["BLOCKED"]),
     # A tracked attribute that marks a text file binary or not diffable hides nothing: the gates read its staged bytes.
     *[({}, {".gitattributes": attr}, {name: body}, 1, [f"{name}"])
       for attr in ("*.txt -diff\n", "*.txt binary\n") for name, body in (("leak.txt", "tok=ghp_" + "a" * 36 + "\n"), ("home.txt", HOME_PATH))],

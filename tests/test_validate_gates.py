@@ -99,7 +99,7 @@ class ParallelGates(unittest.TestCase):
 
     def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")
-        self.assertIn("GATES=(precommit bloat quality refs docs limits smoke)", text)
+        self.assertIn("GATES=(precommit bloat quality refs personal docs limits smoke)", text)
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
         self.assertEqual(2, done.returncode)
 

@@ -59,6 +59,14 @@ run_reference_check() {
   echo "=== validate: references passed ==="
 }
 
+run_engine_only_check() {
+  echo "=== validate: checking for personal files ==="
+  if ! (cd "$REPO_ROOT" && PYTHONPATH="${SCRIPT_DIR}" python3 -m lib.engine_only); then
+    echo "=== validate: engine-only check FAILED ==="
+    exit 1
+  fi
+}
+
 run_bloat_check() {
   # Bloat in one repo (default: this one). A repo holds current state only, so a tracked
   # archive-style directory or a file that marks itself historical fails. A docs-to-code
@@ -111,7 +119,7 @@ print_help() {
 }
 
 # The gates that share no state, in the order their output is replayed. Each is `bash validate.sh --gate NAME`.
-GATES=(precommit bloat quality refs docs limits smoke)
+GATES=(precommit bloat quality refs personal docs limits smoke)
 
 run_gate() {
   case "$1" in
@@ -119,6 +127,7 @@ run_gate() {
     bloat) run_bloat_check || exit 1 ;;
     quality) run_code_quality || exit 1 ;;
     refs) run_reference_check ;;
+    personal) run_engine_only_check ;;
     docs) run_docs_check ;;
     limits) run_limits_check ;;
     smoke) run_smoke_tests ;;

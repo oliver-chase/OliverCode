@@ -2,12 +2,11 @@
 
 import os
 import stat
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, load_script
+from _support import REPO_ROOT, load_script, temp_dir
 
 failure_log = load_script("scripts/lib/failure_log.py", "failure_log")
 
@@ -18,9 +17,7 @@ def mode(path: Path) -> int:
 
 class PrivateHome(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "oc-home"
+        self.home = temp_dir(self) / "oc-home"
 
     def test_a_fresh_home_is_created_mode_700(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
@@ -48,6 +45,8 @@ class PrivateHome(unittest.TestCase):
 
 
 class RepoNamesStayLocal(unittest.TestCase):
+    """The ignore rules keep repo names out of tracked files."""
+
     def test_the_checkout_and_project_template_ignore_scratch_audits_and_local_config(self):
         for gitignore in (REPO_ROOT / ".gitignore", REPO_ROOT / "core" / "templates" / "project" / ".gitignore"):
             text = gitignore.read_text().split()

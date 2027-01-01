@@ -108,7 +108,7 @@ for number, line in enumerate(sys.stdin, 1):
   while IFS= read -r id_file; do
     [ -n "$id_file" ] || continue
     case "$id_file" in
-      .secrets/*|scratch/*|.githooks/*|docs/backlog-config.json|docs/IDENTIFIER-GATE.json) continue ;;
+      .secrets/*|scratch/*|.githooks/pre-commit|.githooks/pre-push|.githooks/commit-msg|docs/backlog-config.json|docs/IDENTIFIER-GATE.json) continue ;;
     esac
     matches_glob "$id_file" "$ID_LOCAL" && continue
     merged_exempt "$id_file" docs/IDENTIFIER-GATE.json localData && continue

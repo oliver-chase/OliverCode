@@ -59,6 +59,13 @@ class StagedGate(unittest.TestCase):
         done = gate(repo, self.config)
         self.assertEqual((done.returncode, done.stdout), (0, ""))
 
+    def test_with_no_paths_the_whole_checkout_is_checked(self):
+        repo = make_repo(self, {"docs/stories/one.md": "A story.\n"})
+        git(repo, "commit", "-q", "--no-verify", "-m", "in with the hook off")
+        done = gate(repo, self.config)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("docs/stories/one.md", done.stdout)
+
     def test_the_commit_gate_lists_the_check(self):
         checks = json.loads((REPO_ROOT / "docs" / "SUITE-CHECKS.json").read_text())["checks"]
         self.assertIn("lib.engine_only", " ".join(c["command"] for c in checks if "*" in c["files"]))
