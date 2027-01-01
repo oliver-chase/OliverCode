@@ -265,6 +265,8 @@ class EarlyStopGuard(unittest.TestCase):
         self.assertEqual((code, cmd_found.open_items()), (1, []))  # refused, and nothing was written
         self.assertIn('"Found:" line in your report is saved by the run', out)
         self.assertEqual(run("add", "a bug")[0], 0)
+        code, out = run("add", "a bug")  # the same words again
+        self.assertEqual((code, out.strip(), len(cmd_found.open_items())), (0, "That finding is already on the list.", 1))
         for argv in (("done", "1"), ("done", "1", "--story", "5", "--reason", "x"), ("done", "1", "--story", "x"), ("done", "1", "--reason", " "), ("done", "9", "--story", "5")):
             self.assertEqual(run(*argv)[0], 1, argv)
         self.assertIn("a bug", run("list")[1])

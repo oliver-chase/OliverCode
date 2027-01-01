@@ -41,6 +41,9 @@ def command_found(argv: list[str]) -> int:
             nxt = save(text, session=session)
         except OSError:  # a sandbox that cannot write the list: the run saves the report's Found: lines instead
             return _refuse('the findings list cannot be written from this session, so a "Found:" line in your report is saved by the run')
+        if nxt is None:  # the same words from this session are already listed
+            print("That finding is already on the list.")
+            return 0
         print(f"Recorded finding #{nxt}. Close it with `olivercode found done {nxt} --story N` or `--reason \"TEXT\"`.")
         return 0
     if sub == "done" and (parsed := _flags(rest, {"--story", "--reason"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
