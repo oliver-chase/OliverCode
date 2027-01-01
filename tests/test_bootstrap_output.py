@@ -17,7 +17,7 @@ from pathlib import Path
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
-from lib import agent_loop, policy  # noqa: E402
+from lib import policy  # noqa: E402
 
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 BACKLOG_CHECK = REPO_ROOT / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
@@ -172,19 +172,8 @@ class BootstrapOutput(unittest.TestCase):
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertIn("=== validate: mvn -q test ===", done.stdout)
 
-        tool_free_bin = self.tmp / "tool-free-bin"
-        tool_free_bin.mkdir()
-        for sys_bin_dir in [Path("/usr/bin"), Path("/bin")]:
-            if sys_bin_dir.exists():
-                for exe in sys_bin_dir.iterdir():
-                    if exe.is_file() or exe.is_symlink():
-                        if exe.name != "mvn":
-                            try:
-                                (tool_free_bin / exe.name).symlink_to(exe)
-                            except FileExistsError:
-                                pass
-
-        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": str(tool_free_bin)}, capture_output=True, text=True)
+        self.assertIsNone(shutil.which("mvn", path="/usr/bin:/bin"), "mvn sits in /usr/bin or /bin, so the missing-tool case cannot run here")
+        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
         self.assertNotEqual(0, missing.returncode)
         self.assertIn("mvn is not installed", missing.stdout)
 
@@ -275,26 +264,9 @@ class TestBootstrapWithoutOrigin(unittest.TestCase):
     def test_an_npm_validation_command_stays_the_repos_command(self):
         (self.repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
         done = run_bootstrap(self.repo, git_env())
-        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(self.repo))
         self.assertFalse((self.repo / "scripts" / "validate.sh").exists())
         self.assertIn("scripts/validate.sh is not written, because `npm run check` already validates this repo", done.stdout)
         self.assertIn("Run `npm run check` before every commit.", (self.repo / "CLAUDE.md").read_text())
-
-    def test_a_declared_kind_only_falls_back_when_the_repo_names_no_command_of_its_own(self):  # #2948
-        (self.repo / ".olivercode").mkdir()
-        (self.repo / ".olivercode" / "policy.json").write_text(json.dumps({"kind": "skills"}))
-        self.assertIsNone(agent_loop.validation_command(self.repo))  # no skills folder, no .githooks/pre-commit: nothing to run
-        (self.repo / "skills" / "a").mkdir(parents=True)
-        (self.repo / "skills" / "a" / "SKILL.md").write_text("---\nname: a\ndescription: x\n---\n")
-        fallback = agent_loop.validation_command(self.repo)
-        self.assertEqual([sys.executable], fallback[:1])
-        self.assertIn("check_skill_structure.py", fallback[1])
-        (self.repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
-        (self.repo / "CLAUDE.md").write_text("Run `npm run check` before every commit.\n")
-        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(self.repo))  # the repo's own command wins
-        (self.repo / "scripts").mkdir(exist_ok=True)
-        (self.repo / "scripts" / "validate.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
-        self.assertEqual(["bash", "scripts/validate.sh"], agent_loop.validation_command(self.repo))
 
     def test_the_structure_contract_script_fails_a_package_script_git_does_not_track(self):
         run_bootstrap(self.repo, git_env())

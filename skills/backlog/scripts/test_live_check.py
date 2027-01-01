@@ -1,6 +1,4 @@
-"""Test live_check.py against a scratch installed checkout. No network and no gh.
-Run: python3 -m unittest test_live_check   (from this folder)
-"""
+"""Test live_check.py against a scratch installed checkout. No network and no gh."""
 import shutil
 import tempfile
 import sys

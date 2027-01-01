@@ -1,6 +1,12 @@
+"""Test board_rest's Project and issue reads against canned replies, with no network."""
 import json
 from urllib.parse import parse_qs, urlparse
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: F401  isolates git and the home folder from the machine
 
 import board_rest as br
 

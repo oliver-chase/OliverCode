@@ -9,7 +9,7 @@ description: >
 
 # Backlog
 
-Every script below runs from this skill's folder, and command shapes live in `references/project-fields.md`.
+Every script below runs from this skill's folder, and command shapes live in `references/project-fields.md`. Its tests run from `scripts/` with `python3 -m unittest discover -p "test_*.py"`.
 
 ## Which repo, which config
 

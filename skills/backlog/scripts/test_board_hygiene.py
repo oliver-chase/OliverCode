@@ -1,5 +1,4 @@
 """Test the sweep checks (status drift, required fields, duplicate cards, close gate), the REST reads and the config guards.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import copy

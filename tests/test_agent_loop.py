@@ -62,6 +62,22 @@ class TestValidationCommand(unittest.TestCase):
         (repo / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
         self.assertEqual(["npm", "run", "verify"], agent_loop.validation_command(repo))
 
+    def test_a_declared_kind_falls_back_only_when_the_repo_names_no_command_of_its_own(self):  # #2948
+        repo = temp_dir(self)
+        (repo / ".olivercode").mkdir()
+        (repo / ".olivercode" / "policy.json").write_text(json.dumps({"kind": "skills"}))
+        self.assertIsNone(agent_loop.validation_command(repo))  # no skills folder, no .githooks/pre-commit: nothing to run
+        (repo / "skills" / "a").mkdir(parents=True)
+        (repo / "skills" / "a" / "SKILL.md").write_text("---\nname: a\ndescription: x\n---\n")
+        fallback = agent_loop.validation_command(repo)
+        self.assertEqual([sys.executable], fallback[:1])
+        self.assertIn("check_skill_structure.py", fallback[1])
+        (repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
+        (repo / "CLAUDE.md").write_text("Run `npm run check` before every commit.\n")
+        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))  # the repo's own command wins
+        repo_with_validation(self, "#!/usr/bin/env bash\nexit 0\n", repo)
+        self.assertEqual(["bash", "scripts/validate.sh"], agent_loop.validation_command(repo))
+
 class TestValidateOnce(unittest.TestCase):
     """The runner's pass is recorded so land never repeats it."""
 

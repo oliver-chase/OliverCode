@@ -1,5 +1,4 @@
 """Test complete_story.py against fixtures and a fake gh runner. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import io

@@ -117,6 +117,8 @@ class TestWriteFigures(Isolated):
         named = {**base, "OLIVERCODE_GH_WRITES_PER_HOUR": "200", "OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "100",
                  "OLIVERCODE_GH_WRITES_PER_MINUTE": "20"}
         self.assertEqual(["200", "100", "20"], figures(named))
+        self.assertEqual(["250", "150", "30"], figures(base))  # a missing setting leaves the #1685 figures
+
 
 class TestRecordedWrites(Isolated):
     """#1692: a write that must be sent is recorded and never refused, and the next write that can be refused counts it."""
@@ -236,6 +238,7 @@ class TestCallCap(Isolated):
         with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 1):
             gh_budget.reserve_call(now=time.time() - 61)
             self.assertEqual("", gh_budget.reserve_call())
+
 
 class TestPointsReserve(Isolated):
     points_floor = "500"

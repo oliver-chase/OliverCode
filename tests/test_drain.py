@@ -215,8 +215,8 @@ class DrainCase(Patched):
             self.assertEqual([], io.owner)  # no owner line, even beside a policy ask
             self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
-    def test_the_default_drain_fills_the_machine_limit_and_parallel_overrides_it(self):
-        """#1055: with no flag a drain runs up to maxBuilders less what other repos build; --parallel N wins; a bad N is refused."""
+    def test_the_default_drain_fills_the_machine_limit(self):
+        """#1055: with no flag a drain runs up to maxBuilders less what other repos build."""
         for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (drain_io.local_config, "max_builders", 4)):
             self.enterContext(mock.patch.object(target, name, return_value=value))
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))
@@ -273,6 +273,9 @@ class DrainCase(Patched):
                     mock.patch.object(drain_io.run_lock, "waiting_elsewhere", return_value=a_waits), mock.patch.object(drain_io.run_lock, "wait"), \
                     mock.patch.object(drain_io.saved_state, "read", return_value={"waiting": True}):
                 self.assertEqual(expected, drain_io.Io(Path("/nonexistent"), "o/r").capacity(0))
+
+    def test_parallel_overrides_the_machine_limit_and_a_bad_count_is_refused(self):
+        """--parallel N wins over the machine limit; a count that is not a positive number is refused."""
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",

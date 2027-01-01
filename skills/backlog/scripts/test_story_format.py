@@ -1,5 +1,4 @@
 """Test the story format checker against saved bodies. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import io

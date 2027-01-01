@@ -1,5 +1,4 @@
 """Test the action logger with an injected gh runner. No network and no gh.
-Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import io
 import json

@@ -378,7 +378,6 @@ class TestHeadsDown(HeadsDownCase):
             self.assertEqual(0, quiet(cmd_headsdown.stop, io, True)[0])  # --now
         kill.assert_called_once_with(5555, cmd_headsdown.signal.SIGTERM)  # a run only finishing is told to stop, not killed
 
-
     def test_a_restart_that_cannot_exec_ends_the_run_with_its_reason(self):
         revision = {"engine.py": 1}
         cannot = FakeDrains(ticks=[engine_lands(revision)])
