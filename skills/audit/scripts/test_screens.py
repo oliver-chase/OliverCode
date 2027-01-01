@@ -70,6 +70,11 @@ def alive(pid):
         return False
 
 
+def _page_server(html):
+    """The start command of a server that answers every request with `html`."""
+    return ["python3", "-c", "import http.server as h,sys;S=" + repr(html) + "\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200);s.send_header('Content-Type','text/html');s.end_headers();s.wfile.write(S.encode())\nh.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()", "{port}"]
+
+
 class OpenTests(unittest.TestCase):
     def setUp(self):
         if WHY_NOT:
@@ -135,11 +140,69 @@ class OpenTests(unittest.TestCase):
         finally:
             screens.stop_app(app)
         late = "<body><script>setTimeout(()=>document.body.append(Object.assign(document.createElement('button'),{textContent:'Late'})),1000)</script>"
-        app = screens.start_app(".", ["python3", "-c", "import http.server as h,sys;S=" + repr(late) + "\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200);s.send_header('Content-Type','text/html');s.end_headers();s.wfile.write(S.encode())\nh.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()", "{port}"])
+        app = screens.start_app(".", _page_server(late))
         try:
             self.assertEqual(screens.press_controls(app)["pressed"], 1)
         finally:
             screens.stop_app(app)
+
+    def test_a_probe_past_its_limit_is_counted_and_named_in_not_checked(self):
+        found = {"screens": ["/"], "pressed": 5, "left": [], "effects": [], "dead": [], "errors": []}
+        kept, broke = {"left": 3, "lost": [], "not_checked": []}, {"left": 0, "lost": [], "not_checked": []}
+        look = {"left": 2, "faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "not_checked": []}
+        app = mock.MagicMock(untried=[])
+        with mock.patch.object(screens, "app_command", return_value=["app"]), mock.patch.object(screens, "_chrome", return_value="chrome"), \
+                mock.patch.object(screens, "start_app", return_value=app), mock.patch.object(screens, "stop_app"), \
+                mock.patch.object(screens, "press_controls", return_value=found), mock.patch.object(screens, "probe_text_survival", return_value=kept), \
+                mock.patch.object(screens, "probe_failure_states", return_value=broke), mock.patch.object(screens, "probe_layout", return_value=look), \
+                mock.patch.object(screens.agent_loop, "sandbox_check_command", return_value=""):
+            rec = screens.audit(os.devnull)
+        self.assertIn("Not checked: 3 form exits and saves not run (limits); 2 pop-up controls not run (limits).", screens.table(rec))
+        if WHY_NOT:
+            return
+        app = screens.start_app(".", _page_server("<body><button>A</button><button>B</button><button>C</button>"))
+        try:
+            self.assertEqual(screens.probe_failure_states(app, limit=1)["left"], 2)  # the two controls past the limit
+            with mock.patch.object(screens, "MAX_PRESSES", 1):
+                self.assertEqual(screens.probe_layout(app)["left"], 2)
+        finally:
+            screens.stop_app(app)
+
+    def test_a_control_that_opens_the_page_dialog_is_not_wrong(self):
+        if WHY_NOT:
+            return
+        page = ("<body><button onclick=\"d.showModal()\">Ask</button><dialog id=d>Sure?</dialog>"
+                "<button onclick=\"document.body.append(Object.assign(document.createElement('div'),{role:'dialog',textContent:'Sure?'}))\">Open</button>")
+        app = screens.start_app(".", _page_server(page))
+        try:
+            done = screens.press_controls(app)
+        finally:
+            screens.stop_app(app)
+        self.assertEqual({e["control"]: e["effect"] for e in done["effects"]}, {"Ask": "dialog", "Open": "dialog"})
+        self.assertEqual(screens._wrong_lines(done["effects"], ["Ask button asks to confirm", "Open button asks to confirm"]), ([], []))
+
+    def test_a_control_gone_before_its_press_is_named_not_pressed(self):
+        def page(app, expression):  # Export is read, then gone when it is pressed; Cancel is the one left after it
+            if expression == screens.BLANK_JS:
+                return False
+            if expression.endswith("(0, false)"):
+                return {"total": 2, "screen": "/", "control": "Export", "names": ["Export", "Cancel"]}
+            if expression.endswith("(0, true)"):
+                return {"total": 1}
+            if expression.endswith("(1, true)"):
+                return {"screen": "/", "control": "Cancel", "effect": "", "errors": []}
+            return {"total": 1}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(screens, "_load"), mock.patch.object(screens, "_page", side_effect=page):
+            app = mock.MagicMock(forms=[], data=Path(tmp))
+            vanished = screens.press_controls(app)
+            broke = screens.probe_failure_states(app)
+        self.assertEqual((vanished["left"], vanished["unpressed"], vanished["pressed"], vanished["effects"]), (["Export"], 1, 0, []))
+        self.assertIn("`Export` with no connection: not pressed, no control was there", broke["not_checked"])
+        self.assertEqual(broke["lost"], [])
+
+    def test_a_control_is_matched_to_a_line_by_whole_word(self):
+        wrong, bare = screens._wrong_lines([{"screen": "/", "control": "Add", "effect": ""}], ["Addresses panel shows the list"])
+        self.assertEqual((wrong, bare), ([], ["Add"]))
 
     def test_lost_text_unkept_saves_failed_saves_and_hard_data_are_named_and_safe_forms_are_not(self):
         if WHY_NOT:
@@ -191,8 +254,10 @@ class OpenTests(unittest.TestCase):
         self.assertEqual(screens._measured({**rows, "over": 240, "who": ["div#wide"]}, 360, True),
                          [("div#wide", "runs 240 px past the screen edge at 360 wide"), ("#twice", "id used 2 times, at 360 wide")])
         self.assertEqual(screens._measured(rows, 768, False), [])  # a table in its own scrolling box leaves the page as wide as the screen
-        look = {"sizes": {"16px": 9, "12px": 2}, "parts": {"button": {"a": 3, "b": 1}, "link": {"c": 2}}, "popups": {"x": ["Edit"], "y": ["Delete"]}}
-        self.assertEqual(screens._design(look), ["font sizes in use: 12px x2, 16px x9", "buttons drawn 2 ways, used 3, 1 times", "pop-ups differ, 2 looks: `Edit`; `Delete`"])
+        look = {"sizes": {"16px": 9, "12px": 2}, "parts": {"button": {"16px|red": 3, "16px|blue": 1}, "link": {"16px|red": 2}},
+                "popups": {"16px|#fff|0px|4px": ["Edit"], "16px|#fff|0px|8px": ["Delete"]}}
+        self.assertEqual(screens._design(look), ["font sizes in use: 12px x2, 16px x9", "buttons drawn 2 ways, used 3, 1 times, differing in color",
+                                                 "pop-ups differ in corner radius, 2 looks: `Edit`; `Delete`"])
         if WHY_NOT:
             return
         app = screens.start_app(".", SERVE)

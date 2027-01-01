@@ -62,7 +62,8 @@ PRESS_JS = "(async (index, press) => {\n" + SHOWN_JS + r"""
   let effect = '';
   const mark = k => { effect = effect || k; }, errors = [];
   const vals = () => [...document.querySelectorAll('input, textarea, select')].map(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked : i.value).join('\u0001');
-  const before = vals(), focus = document.activeElement, y = scrollY;
+  const dialogs = () => [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter(shown).length;
+  const before = vals(), focus = document.activeElement, y = scrollY, asked = dialogs();
   addEventListener('error', e => errors.push(e.message || 'error'));
   addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
   addEventListener('scroll', () => mark('scroll'), true);
@@ -83,6 +84,7 @@ PRESS_JS = "(async (index, press) => {\n" + SHOWN_JS + r"""
   if (vals() !== before) mark('change');
   if (document.activeElement !== focus) mark('focus');
   if (scrollY !== y) mark('scroll');
+  if (dialogs() > asked && (effect === '' || effect === 'change')) effect = 'dialog';  // the page's own dialog element or role opened, as a DOM change would also say
   return Object.assign(out, {effect, errors});
 })"""
 # One page script for the form probe. 'list' names each form (a form, dialog or the page around a visible text field), 'type' focuses the field of form g and makes any dialog or
@@ -128,7 +130,7 @@ LAYOUT_JS = "(() => {\n" + SHOWN_JS + r"""
   const edge = p => p === document.body || p === document.documentElement;
   const clipped = e => { for (let p = e.parentElement; p && !edge(p); p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
   const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '');
-  const look = e => { const s = getComputedStyle(e); return [s.fontSize, s.color, s.backgroundColor, s.borderRadius, s.borderTopWidth, s.paddingTop, s.paddingLeft, s.boxShadow].join(' ');};
+  const look = e => { const s = getComputedStyle(e); return [s.fontSize, s.color, s.backgroundColor, s.borderRadius, s.borderTopWidth, s.paddingTop, s.paddingLeft, s.boxShadow].join('|');};
   const count = (list, key) => { const m = {}; for (const e of list) { const k = key(e); m[k] = (m[k] || 0) + 1; } return m; };
   const boxes = [...document.body.querySelectorAll('*')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
   const past = boxes.filter(e => { const r = e.getBoundingClientRect(); return (r.right > innerWidth + 1 && r.left < innerWidth || r.left < -1 && r.right > 0) && !clipped(e) && getComputedStyle(e).position !== 'fixed'; });
@@ -258,6 +260,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
     chrome = _chrome()
     base = Path(tempfile.mkdtemp(prefix="screens-"))
     procs: list[subprocess.Popen] = []
+    pipe_ends: list[int] = []  # this start's pipe ends, until the App holds them
     app = None
     try:
         bin_dir = base / "bin"
@@ -291,6 +294,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         launch()
         in_r, in_w = os.pipe()   # Chrome reads our commands on fd 3 and answers on fd 4
         out_r, out_w = os.pipe()
+        pipe_ends = [in_r, in_w, out_r, out_w]
 
         def to_fds():
             os.dup2(in_r, 3)
@@ -299,6 +303,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         flags = [chrome, "--headless=new", "--remote-debugging-pipe", f"--user-data-dir={base / 'profile'}", "--use-mock-keychain", "--password-store=basic",
                  "--no-first-run", "--no-default-browser-check", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=127.0.0.1;localhost", "about:blank"]
         procs.append(subprocess.Popen(flags, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=to_fds, pass_fds=(3, 4), start_new_session=True))
+        pipe_ends = [in_w, out_r]
         os.close(in_r)
         os.close(out_w)
         app = App(base, procs, f"http://127.0.0.1:{port}/")
@@ -319,6 +324,8 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
             stop_app(app)
         else:
             _stop(procs)
+            for fd in pipe_ends:
+                os.close(fd)
             shutil.rmtree(base, ignore_errors=True)
         raise
 
@@ -353,9 +360,14 @@ def _page(app: App, expression: str):
     return app.send("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}).get("result", {}).get("value")
 
 
+def _vanished(pressed) -> bool:
+    """True when a PRESS_JS press found no control at its place: its reply has no effect, since the list shrank after it was read."""
+    return isinstance(pressed, dict) and "effect" not in pressed
+
+
 def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECONDS) -> dict:
     """Press each control once from a fresh load. Returns {"pressed", "unpressed", "left", "screens", "effects", "dead", "errors"}: "left" names the controls the limits
-    leave and "unpressed" counts them, "screens" the paths reached, "effects" each press as {"screen", "control", "effect"}, "dead" and "errors" each {"screen", "control", "detail"}.
+    leave, and those gone from their place before the press, and "unpressed" counts them; "screens" the paths reached, "effects" each press as {"screen", "control", "effect"}, "dead" and "errors" each {"screen", "control", "detail"}.
     A press that unloads the page is a navigation, an effect."""
     result = {"pressed": 0, "unpressed": 0, "left": [], "screens": [], "effects": [], "dead": [], "errors": []}
     end = time.time() + seconds
@@ -363,8 +375,7 @@ def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECO
     while index < total:
         if result["pressed"] >= limit or time.time() > end:
             _load(app)
-            result["left"] = ((_page(app, f"{PRESS_JS}({index}, false)") or {}).get("names") or [])[index:]
-            result["unpressed"] = len(result["left"])
+            result["left"] += ((_page(app, f"{PRESS_JS}({index}, false)") or {}).get("names") or [])[index:]
             break
         _load(app)
         info = _page(app, f"{PRESS_JS}({index}, false)")
@@ -377,14 +388,18 @@ def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECO
             result["screens"].append(info["screen"])
         entry = {"screen": info["screen"], "control": info["control"], "detail": ""}
         pressed = _page(app, f"{PRESS_JS}({index}, true)")
-        result["pressed"] += 1
         index += 1
+        if _vanished(pressed):
+            result["left"].append(entry["control"])
+            continue
+        result["pressed"] += 1
         effect = pressed["effect"] if isinstance(pressed, dict) else "navigation"  # a page that unloaded navigated
         result["effects"].append({**entry, "effect": effect})
         if isinstance(pressed, dict) and pressed["errors"]:
             result["errors"].append({**entry, "detail": pressed["errors"][0]})
         elif not effect:
             result["dead"].append(entry)
+    result["unpressed"] = len(result["left"])
     return result
 
 
@@ -582,17 +597,19 @@ def probe_failure_states(app: App, limit: int = MAX_PROBES, seconds: float = MAX
             result["lost"].append({"screen": form["screen"], "form": form["form"], "what": "a failed save says nothing"})
     _hard_data(app, result)
     _load(app)
-    total = _info(app).get("total", 0)
-    for press in range(min(total, limit)):
-        if time.time() > end:
-            result["left"] += total - press
+    names = _info(app).get("names") or []
+    for press in range(len(names)):
+        if press >= limit or time.time() > end:
+            result["left"] += len(names) - press
             break
         _load(app)
         with _offline(app):
             pressed = _page(app, f"{PRESS_JS}({press}, true)")
             blank = _page(app, BLANK_JS)
         result["probed"] += 1
-        if isinstance(pressed, dict):
+        if _vanished(pressed):
+            result["not_checked"].append(f"`{names[press]}` with no connection: not pressed, no control was there")
+        elif isinstance(pressed, dict):
             what = [f"raised a page error: {pressed['errors'][0]}"] if pressed["errors"] else ["left a blank page"] if blank else []
             result["lost"] += [{"screen": pressed["screen"], "form": "no connection", "what": f"`{pressed['control']}` {w}"} for w in what]
     return result
@@ -620,14 +637,15 @@ def _unreached(app: App):
 
 
 def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
-    """Measure each of PATHS at each of WIDTHS in light and dark, then at LOOK the component system. Returns {"faults", "unreached", "sizes", "parts", "popups", "not_checked"}:
+    """Measure each of PATHS at each of WIDTHS in light and dark, then at LOOK the component system. Returns {"faults", "unreached", "sizes", "parts", "popups", "left", "not_checked"}:
     "faults" are {"screen", "control", "what"} for a page past the screen edge or an id used twice (a box that scrolls on its own is not named), "unreached" the same for controls Tab never reaches,
-    "sizes" counts font sizes, "parts" counts each look of a button, link or field, "popups" maps each look of a pop-up to the controls that open it, "not_checked" says what could not be judged."""
-    result = {"faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "not_checked": []}
+    "sizes" counts font sizes, "parts" counts each look of a button, link or field, "popups" maps each look of a pop-up to the controls that open it, "left" counts the controls past the limit or time
+    whose pop-ups were not looked for, "not_checked" says what could not be judged."""
+    result = {"faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "left": 0, "not_checked": []}
     end, seen = time.time() + seconds, {}
     try:
         for path in paths:
-            for n, (width, scheme) in enumerate(itertools.product(WIDTHS, ("light", "dark"))):
+            for width, scheme in itertools.product(WIDTHS, ("light", "dark")):
                 if time.time() > end:
                     result["not_checked"].append(f"`{path}` at {width} wide in {scheme}: the time ran out")
                     continue
@@ -653,8 +671,13 @@ def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
         _at(app, *LOOK)
         _load(app)
         info = _page(app, f"{PRESS_JS}(0, false)") or {}
-        for press in range(-1, min(info.get("total", 0), MAX_PRESSES)):
+        total = info.get("total", 0)
+        for press in range(-1, total):
+            if press >= MAX_PRESSES:
+                result["left"] = total - press
+                break
             if time.time() > end:
+                result["left"] = total - max(press, 0)
                 result["not_checked"].append("pop-ups: the time ran out")
                 break
             _load(app, press)
@@ -670,14 +693,24 @@ def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
     return result
 
 
+LOOK_FIELDS = ("font size", "color", "background", "corner radius", "border width", "top padding", "left padding", "shadow")  # the parts of a LAYOUT_JS look, in its order
+
+
+def _differs(looks) -> str:
+    """The LOOK_FIELDS that differ between the looks, each a LAYOUT_JS look joined by `|`, such as `color, shadow`."""
+    rows = [look.split("|") for look in looks]
+    return ", ".join(name for i, name in enumerate(LOOK_FIELDS) if len({r[i] if i < len(r) else "" for r in rows}) > 1)
+
+
 def _design(look: dict) -> list[str]:
-    """What probe_layout measured that a person judges, as lines: the font sizes in use, a kind of part drawn more than one way and pop-ups that differ."""
+    """What probe_layout measured that a person judges, as lines: the font sizes in use, a kind of part drawn more than one way and pop-ups that differ, each with the fields that differ."""
     lines = []
     if look["sizes"]:
         lines.append("font sizes in use: " + ", ".join(f"{k} x{v}" for k, v in sorted(look["sizes"].items(), key=lambda kv: float(kv[0][:-2]))))
-    lines += [f"{kind}s drawn {len(looks)} ways, used {', '.join(str(v) for v in sorted(looks.values(), reverse=True))} times" for kind, looks in look["parts"].items() if len(looks) > 1]
+    lines += [f"{kind}s drawn {len(looks)} ways, used {', '.join(str(v) for v in sorted(looks.values(), reverse=True))} times, differing in {_differs(looks)}"
+              for kind, looks in look["parts"].items() if len(looks) > 1]
     if len(look["popups"]) > 1:
-        lines.append(f"pop-ups differ, {len(look['popups'])} looks: " + "; ".join(", ".join(f"`{c}`" for c in group) for group in look["popups"].values()))
+        lines.append(f"pop-ups differ in {_differs(look['popups'])}, {len(look['popups'])} looks: " + "; ".join(", ".join(f"`{c}`" for c in group) for group in look["popups"].values()))
     return lines
 
 
@@ -695,7 +728,7 @@ def _wrong_lines(effects, clauses):
     """(the controls whose effect is not what their line says, each as a row, the controls with no line)."""
     wrong, bare = [], []
     for e in effects:
-        line = next((c for c in clauses if c.lower().startswith(e["control"].lower())), None)
+        line = next((c for c in clauses if re.match(re.escape(e["control"]) + r"(?!\w)", c, re.I)), None)  # a whole word: Add is not Addresses
         if line is None:
             bare.append(e["control"])
             continue
@@ -737,11 +770,12 @@ def audit(repo, bodies=()):
         stop_app(app)
     if app.untried:
         broke["not_checked"].append("forms behind the controls the time limit passed: " + ", ".join(f"`{c}`" for c in app.untried))
+    skipped = [f"{n} {what} not run (limits)" for n, what in ((kept["left"], "form exits and saves"), (broke["left"], "failure checks"), (look["left"], "pop-up controls")) if n]
     wrong, bare = _wrong_lines(found["effects"], _clauses(bodies))
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
     rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
-               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"], design=_design(look),
+               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"] + skipped, design=_design(look),
                wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
                + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"] + broke["lost"]] + look["faults"] + look["unreached"])
     rec["comparison"] = agent_loop.sandbox_check(repo, story) if agent_loop.sandbox_check_command(repo, story) else "did not run: no `sandboxCheck` command is named, or it names no drawing"
