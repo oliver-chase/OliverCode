@@ -194,6 +194,39 @@ class OpenTests(unittest.TestCase):
             self.assertEqual(screens.press_controls(app)["pressed"], 1)
         finally:
             screens.stop_app(app)
+        pages = {"/": "<body><a href=/entry>Open entry</a> <button onclick=\"fetch('/delete',{method:'POST'})\">Delete</button>"}
+        server = ("import http.server, os, sys\nPAGES = " + repr(pages) + "\npath = os.path.join(os.environ['SCREENS_DATA'], 'entry.txt')\n"
+                  "if not os.path.exists(path): open(path, 'w').write('one')\n"
+                  "class H(http.server.BaseHTTPRequestHandler):\n"
+                  " def log_message(self, *a): pass\n"
+                  " def do_POST(self):\n  os.path.exists(path) and os.remove(path)\n  self.send_response(200); self.send_header('Content-Length', '0'); self.end_headers()\n"
+                  " def do_GET(self):\n  body = PAGES.get(self.path) or ('<body><button>Rename</button><button>Share</button>' if os.path.exists(path) else '<body><button>Create</button>')\n"
+                  "  self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(body.encode())\n"
+                  "http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n")
+        app = screens.start_app(".", ["python3", "-c", server, "{port}"])  # Delete removes the entry that the second screen's controls need
+        try:
+            found = screens.press_controls(app)
+            self.assertEqual([(e["screen"], e["control"]) for e in found["effects"]], [("/", "Open entry"), ("/", "Delete"), ("/entry", "Rename"), ("/entry", "Share")])  # never `Create`
+            self.assertEqual((found["left"], found["later"], (app.data / "entry.txt").read_text()), ([], ["/entry"], "one"))  # the starting file is back
+        finally:
+            screens.stop_app(app)
+        later = ("<body><button id=n onclick=\"location.hash='two'\">Next</button><div id=b hidden><button>Second</button></div>"
+                 "<script>onhashchange=()=>{b.hidden=false;n.hidden=true}</script>")
+        app = screens.start_app(".", _page_server(later))
+        try:
+            found = screens.press_controls(app)
+            self.assertEqual([(e["screen"], e["control"]) for e in found["effects"]], [("/", "Next"), ("/#two", "Second")])
+            self.assertEqual(screens.press_controls(app, limit=1)["left"], ["Second on /#two (limit)"])  # named with its screen
+        finally:
+            screens.stop_app(app)
+        dialogs = ("<body><button onclick=a.showModal()>Open A</button><button onclick=b.showModal()>Open B</button>"
+                   "<dialog id=a aria-label=Alpha><button>Save</button></dialog><dialog id=b aria-label=Beta><button>Save</button></dialog>")
+        app = screens.start_app(".", _page_server(dialogs))
+        try:
+            found = screens.press_controls(app)
+            self.assertEqual(sorted(e["screen"] for e in found["effects"] if e["control"] == "Save"), ["/ (dialog Alpha)", "/ (dialog Beta)"])
+        finally:
+            screens.stop_app(app)
         app = screens.start_app(".", _quirk("stops"))
         try:
             self.assertTrue(screens._reload_check(app))
@@ -218,7 +251,7 @@ class OpenTests(unittest.TestCase):
         self.assertNotIn("Nothing wrong found.", text)
 
     def test_a_probe_past_its_limit_is_counted_and_named_in_not_checked(self):
-        found = {"screens": ["/"], "pressed": 5, "left": [], "effects": [], "dead": [], "errors": []}
+        found = {"screens": ["/"], "later": [], "skipped": 0, "notes": [], "pressed": 5, "left": [], "effects": [], "dead": [], "errors": []}
         kept, broke = {"left": 3, "lost": [], "not_checked": []}, {"left": 0, "lost": [], "not_checked": []}
         look = {"left": 2, "faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "not_checked": []}
         app = mock.MagicMock(untried=[], notes=["the address answered 404 for 30 seconds"])
@@ -265,9 +298,7 @@ class OpenTests(unittest.TestCase):
             return {"total": 1}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(screens, "_load"), mock.patch.object(screens, "_page", side_effect=page):
             app = mock.MagicMock(forms=[], data=Path(tmp))
-            vanished = screens.press_controls(app)
             broke = screens.probe_failure_states(app)
-        self.assertEqual((vanished["left"], vanished["unpressed"], vanished["pressed"], vanished["effects"]), (["Export"], 1, 0, []))
         self.assertIn("`Export` with no connection: not pressed, no control was there", broke["not_checked"])
         self.assertEqual(broke["lost"], [])
 

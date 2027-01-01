@@ -8,7 +8,7 @@ Usage:
 a new profile folder with every address but this computer's refused (a dead proxy) and stand-ins on PATH for `open`, `osascript`, `lp` and `pbcopy`.
 A start that cannot prove the refusal is "App not opened", never a pass. stop_app ends both processes and removes the folder.
 audit first loads and reloads the app and waits RELOAD_WAIT seconds: one that stopped is named "the app stopped after a reload", and is started again before each later load. An address that answers an error is waited on as not started, and after WAIT seconds opened on that answer and noted in "Not checked".
-press_controls loads the app fresh for each control it finds by standard roles (visible, enabled, so open dialogs count), presses it once and counts a DOM or field change, focus move, scroll,
+press_controls walks breadth first: it loads the app fresh for each control it finds by standard roles (visible, enabled, and only an open dialog's own when one is open), presses it once and opens the screens and dialogs it reaches, each control of the first screen and one per name on a later screen, up to WALK_PRESSES and WALK_SECONDS. A step is stored by name and which one of that name it is, and a mismatch puts the starting SCREENS_DATA back and tries once more. It counts a DOM or field change, focus move, scroll,
 route change, dialog, download, copy, print or submit as an effect. A control with no effect is dead, one that raises a page error is named with it. Limits leave controls unpressed, and the count says how many.
 probe_text_survival then types a marker into each form and leaves it by Cancel, Escape, a click outside, the reload shortcut and closing the window, and presses its save: a form that loses the marker (not warned first, not
 kept in its page, storage or the SCREENS_DATA folder the app is started with) is named with the way out, and a save not kept after a reload or after the app is started again on that folder is named lost. An app that writes nothing to SCREENS_DATA has its restart "not checked".
@@ -48,6 +48,10 @@ RELOAD_WAIT = 5  # seconds after a reload the app is looked at again
 SCRATCH = ("-wal", "-shm", "-journal")  # the scratch files of SQLite, which the app makes again
 MAX_PRESSES = 100  # controls pressed in one run
 MAX_SECONDS = 120  # seconds one run of presses may take
+WALK_PRESSES = 400  # controls the walk of press_controls presses
+WALK_SECONDS = 20 * 60  # seconds that walk may take
+NO_FILES = "the app wrote no SCREENS_DATA files, so its data could not be put back after a press changed it"
+DESTROYS = re.compile(r"\b(delete|remove|clear|reset)\b", re.I)  # a control that may destroy data the walk cannot put back
 MAX_PROBES = 100  # form exits and saves tried in one run
 QUIET = 1.2  # seconds the number of controls must stay the same before a page counts as drawn
 LARGE = 20_000_000  # bytes a very large data file grows to
@@ -58,10 +62,13 @@ WAYS = ("Cancel", "Escape", "a click outside", "the reload shortcut", "closing t
 SHOWN_JS = "const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert]'); };\n"
 PRESS_JS = "(async (index, press) => {\n" + SHOWN_JS + r"""
   const label = e => (e.getAttribute('aria-label') || e.textContent || e.value || e.id || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 60);
-  const all = [...document.querySelectorAll('button, a[href], summary, input[type=button], input[type=submit], input[type=reset], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch]')].filter(shown);
-  if (index >= all.length) return {total: all.length};
+  const dialog = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter(shown).pop();  // with a dialog open only its own controls count
+  const all = [...document.querySelectorAll('button, a[href], summary, input[type=button], input[type=submit], input[type=reset], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch]')].filter(shown).filter(e => !dialog || dialog.contains(e));
+  const base = {total: all.length, screen: location.pathname + location.search, hash: location.hash, url: location.href, error: !!document.getElementById('main-frame-error'), names: all.map(label),
+    dialog: dialog ? (dialog.getAttribute('aria-label') || dialog.id || ((dialog.querySelector('h1, h2, h3, h4, legend') || {}).textContent || 'dialog').trim()) : ''};
+  if (index >= all.length) return base;
   const el = all[index];
-  const out = {total: all.length, screen: location.pathname + location.search, control: label(el), names: all.map(label)};
+  const out = Object.assign(base, {control: label(el)});
   if (!press) return out;
   let effect = '';
   const mark = k => { effect = effect || k; }, errors = [];
@@ -419,7 +426,7 @@ def _blank(app: App, kind: str):
     """The empty rows of check KIND, also kept in app.partial so the rows an interrupted check found are still read."""
     probe = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
     app.partial = {"reload": False, "text": probe, "failure": probe,
-                   "press": {"pressed": 0, "unpressed": 0, "left": [], "screens": [], "effects": [], "dead": [], "errors": []},
+                   "press": {"pressed": 0, "unpressed": 0, "left": [], "screens": [], "later": [], "skipped": 0, "notes": [], "effects": [], "dead": [], "errors": []},
                    "layout": {"faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "left": 0, "not_checked": []}}[kind]
     return app.partial
 
@@ -451,42 +458,113 @@ def _vanished(pressed) -> bool:
     return isinstance(pressed, dict) and "effect" not in pressed
 
 
-def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECONDS) -> dict:
-    """Press each control once from a fresh load. Returns {"pressed", "unpressed", "left", "screens", "effects", "dead", "errors"}: "left" names the controls the limits
-    leave, and those gone from their place before the press, and "unpressed" counts them; "screens" the paths reached, "effects" each press as {"screen", "control", "effect"}, "dead" and "errors" each {"screen", "control", "detail"}.
-    A press that unloads the page is a navigation, an effect."""
+def _where(app: App, info: dict) -> str:
+    """The name of the screen INFO describes: its path, hash and open dialog."""
+    return _screen(app, info.get("screen", "")) + info.get("hash", "") + (f" (dialog {info['dialog']})" if info.get("dialog") else "")
+
+
+def _walkable(info: dict) -> bool:
+    """True when INFO is a page of this computer that is no Chrome error page."""
+    return bool(info.get("names") is not None and not info.get("error") and urlsplit(info.get("url", "")).hostname in ("127.0.0.1", "localhost"))
+
+
+def _put_back(app: App, start: Path) -> None:
+    """Stop the app, put the starting SCREENS_DATA back with its folders and file modes, clear the browser's storage and start the app again."""
+    _stop(app.procs[:1])
+    shutil.rmtree(app.data, ignore_errors=True)
+    shutil.copytree(start, app.data, symlinks=True)
+    app.send("Storage.clearDataForOrigin", {"origin": app.url.rstrip("/"), "storageTypes": "all"}, session="")
+    app.restart()
+
+
+def _replay(app: App, start: Path, steps: list) -> tuple:
+    """Load the first screen and take each of STEPS, (screen, control, which one of that name), checking the screen and the name before each press. A mismatch puts the starting data back
+    and tries once more. Returns (the reply of the last press, "") or (None, why the screen or the name was not the one stored)."""
+    for attempt in (0, 1):
+        _load(app)
+        why, pressed = "", None
+        for where, name, nth in steps:
+            info = _info(app)
+            at = [i for i, n in enumerate(info.get("names") or []) if n == name]
+            if (now := _where(app, info)) != where:
+                why = f"the screen was `{now}`, not `{where}`"
+            elif nth >= len(at):
+                why = "no control of that name was there"
+            if why:
+                break
+            app.last = name
+            pressed = _page(app, f"{PRESS_JS}({at[nth]}, true)")
+            _ready(app)
+            if _vanished(pressed):
+                why = "it was gone when pressed"
+                break
+        if not why:
+            return pressed, ""
+        if attempt == 0:
+            _put_back(app, start)
+            if not any(p.is_file() for p in start.rglob("*")) and NO_FILES not in app.partial["notes"]:
+                app.partial["notes"].append(NO_FILES)
+    return None, why
+
+
+def press_controls(app: App, limit: int = WALK_PRESSES, seconds: float = WALK_SECONDS) -> dict:
+    """Press the controls of every screen and dialog they open, breadth first, each from a fresh load. Every control of the first screen is pressed, a control of a later screen once for its screen and
+    name (a control that newly appears on a screen counts as a later screen's). Each step is stored as the control's name and which one of that name it is, and checked before its press.
+    Returns {"pressed", "unpressed", "left", "screens", "later", "skipped", "notes", "effects", "dead", "errors"}: "left" names each control the limits or a mismatch left, with its screen, and "unpressed" counts them;
+    "screens" is the first screen's path, "later" the other screens reached, "skipped" counts the controls of a name already pressed on their screen, "effects" each press as {"screen", "control", "effect"},
+    "dead" and "errors" each {"screen", "control", "detail"}. A press that unloads the page is a navigation, an effect. A later screen's delete, remove, clear or reset control is pressed only
+    when SCREENS_DATA held files at the start, and the starting data is put back after the walk."""
     result = _blank(app, "press")
     end = time.time() + seconds
-    index, total = 0, 1
-    while index < total:
-        if result["pressed"] >= limit or time.time() > end:
-            _load(app)
-            result["left"] += ((_page(app, f"{PRESS_JS}({index}, false)") or {}).get("names") or [])[index:]
-            break
-        _load(app)
-        info = _page(app, f"{PRESS_JS}({index}, false)")
-        if not isinstance(info, dict):
-            raise AppNotOpened("Chrome gave no answer from the page")
-        total = info["total"]
-        if index >= total:
-            break
-        entry = {"screen": _screen(app, info["screen"]), "control": info["control"], "detail": ""}
-        if entry["screen"] not in result["screens"]:
-            result["screens"].append(entry["screen"])
-        pressed = _page(app, f"{PRESS_JS}({index}, true)")
-        app.last = entry["control"]
-        index += 1
-        if _vanished(pressed):
-            result["left"].append(entry["control"])
-            continue
-        result["pressed"] += 1
-        effect = pressed["effect"] if isinstance(pressed, dict) else "navigation"  # a page that unloaded navigated
-        result["effects"].append({**entry, "effect": effect})
-        if isinstance(pressed, dict) and pressed["errors"]:
-            result["errors"].append({**entry, "detail": pressed["errors"][0]})
-        elif not effect:
-            result["dead"].append(entry)
+    _load(app)
+    first = _info(app)
+    if "names" not in first:
+        raise AppNotOpened("Chrome gave no answer from the page")
+    _stop(app.procs[:1])
+    start = app.base / "start"
+    shutil.rmtree(start, ignore_errors=True)
+    shutil.copytree(app.data, start, symlinks=True)  # taken with the app stopped, so no write is half done
+    app.restart()
+    files = any(p.is_file() for p in start.rglob("*"))
+    root = _where(app, first)
+    result["screens"].append(_screen(app, first["screen"]))
+    controls = lambda names, fresh: [(n, names[:i].count(n)) for i, n in enumerate(names) if n in fresh]
+    known, pressed_on, queue = {root: set(first["names"])}, set(), [(root, [], controls(first["names"], first["names"]))]
+    for key, route, todo in queue:
+        for name, nth in todo:
+            if route and (key, name) in pressed_on:
+                result["skipped"] += 1
+            elif route and not files and DESTROYS.search(name):
+                result["left"].append(f"{name} on {key} (it may delete data, and the app wrote no SCREENS_DATA files to put back)")
+            elif result["pressed"] >= limit or time.time() > end:
+                result["left"].append(f"{name} on {key} (limit)")
+            else:
+                steps = [*route, (key, name, nth)]
+                pressed, why = _replay(app, start, steps)
+                if why:
+                    result["left"].append(f"{name} on {key} ({why})")
+                    continue
+                pressed_on.add((key, name))
+                entry = {"screen": key, "control": name, "detail": ""}
+                result["pressed"] += 1
+                effect = pressed["effect"] if isinstance(pressed, dict) else "navigation"  # a page that unloaded navigated
+                result["effects"].append({**entry, "effect": effect})
+                if isinstance(pressed, dict) and pressed["errors"]:
+                    result["errors"].append({**entry, "detail": pressed["errors"][0]})
+                elif not effect:
+                    result["dead"].append(entry)
+                after = _info(app)
+                if _walkable(after):
+                    where = _where(app, after)
+                    if where not in known:
+                        result["later"].append(where)
+                    fresh = set(after["names"]) - known.setdefault(where, set())
+                    known[where] |= fresh
+                    if fresh:
+                        queue.append((where, steps, controls(after["names"], fresh)))
     result["unpressed"] = len(result["left"])
+    if files:
+        _put_back(app, start)
     return result
 
 
@@ -880,12 +958,14 @@ def audit(repo, bodies=()):
     found, kept, broke, look = (done[k] for k in ("press", "text", "failure", "layout"))
     if app.untried:
         broke["not_checked"].append("forms behind the controls the time limit passed: " + ", ".join(f"`{c}`" for c in app.untried))
+    walked = [f"{found['skipped']} controls on later screens skipped, one of the same name was already pressed there"] * bool(found["skipped"]) + found["notes"]
+    walked += [f"layout and forms of later screens: {', '.join(f'`{w}`' for w in found['later'])}"] * bool(found["later"])
     skipped = [f"{n} {what} not run (limits)" for n, what in ((kept["left"], "form exits and saves"), (broke["left"], "failure checks"), (look["left"], "pop-up controls")) if n]
     wrong, bare = _wrong_lines(found["effects"], _clauses(bodies))
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
-    rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
-               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"] + skipped + [*app.notes], design=_design(look),
+    rec.update(opened=True, screens=found["screens"] + found["later"], pressed=found["pressed"], left=found["left"], no_line=bare,
+               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"] + walked + skipped + [*app.notes], design=_design(look),
                wrong=[{"screen": "/", "control": "page reload", "what": "the app stopped after a reload"}] * done["reload"]
                + [{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
                + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"] + broke["lost"]] + look["faults"] + look["unreached"])
