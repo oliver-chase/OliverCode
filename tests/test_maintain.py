@@ -1297,6 +1297,14 @@ class TestStateFolder(Base):
         kept = path.read_text()
         self.assertEqual([], maintain_state.cap_work_state(True, self.home))
         self.assertEqual(kept, path.read_text())
+        old, new = path.parent / "archive" / "current_state-2020-01-01.md", path.parent / "archive" / "current_state-2020-01-02.md"
+        old.write_text("a")
+        new.write_text("b")
+        os.utime(old, (time.time() - 31 * 86400,) * 2)
+        maintain_state.cap_work_state(False, self.home)
+        self.assertTrue(old.exists())
+        maintain_state.cap_work_state(True, self.home)
+        self.assertEqual((False, True), (old.exists(), new.exists()))
 
     def test_the_daily_run_caps_the_work_state_file_in_the_olivercode_checkout(self):
         path = self.home / maintain_state.MEMORY_DIR / "state" / "current_state.md"

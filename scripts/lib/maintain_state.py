@@ -59,10 +59,20 @@ def _free_lock(path: Path, remove: bool) -> bool:
         return False
 
 
+ARCHIVE_DAYS = 30  # archived work states older than this are removed with --fix
+
+
 def cap_work_state(fix: bool, root: Path) -> list[Problem]:
     """state/current_state.md over STATE_FILE_CHARS characters moves its oldest `## ` sections, which are the first ones, whole to
-    state/archive/current_state-<date>.md until it fits. The newest section stays however large. Nothing is dropped, and the problem says what moved and where."""
+    state/archive/current_state-<date>.md until it fits. The newest section stays however large. Nothing is dropped, and the problem says what moved and where.
+    With `fix`, archive files last written over ARCHIVE_DAYS days ago are removed."""
     path = root / MEMORY_DIR / "state" / "current_state.md"
+    if fix:
+        cutoff = time.time() - ARCHIVE_DAYS * 86400
+        for old in (path.parent / "archive").glob("current_state-*.md"):
+            with contextlib.suppress(OSError):
+                if old.stat().st_mtime < cutoff:
+                    old.unlink()
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:

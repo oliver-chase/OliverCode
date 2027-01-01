@@ -260,7 +260,9 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertIn("delete the autoCompactWindow line", out)
 
     def test_install_sets_the_window_once_and_moves_the_one_it_set_earlier(self):
-        out = self.install()
+        with mock.patch("lib.health_checks._check_install_settings") as dropped:
+            out = self.install()
+        dropped.assert_not_called()  # install starts no settings check whose result it drops
         self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
         self.assertIn("[SET] autoCompactWindow 250000", out)
         record = health_chat.auto_compact_record()
