@@ -419,24 +419,16 @@ def main(argv):
             print("no spare tests")
             return 0
         path = argv[2]
-        spare_tests = []
-        kept_tests = set()
+        kept_tests, table = set(), ""
         for row in rows[:-1]:
-            spare_full, covers = row.split("\t")
-            spare_name = spare_full.split("::")[-1]
-            spare_tests.append(spare_name)
-            covers_list = covers.replace("covered by ", "").split(", ")
-            for cover in covers_list:
-                full_name = cover.split("::")[-1]
-                method_name = full_name.split(".")[-1]
-                kept_tests.add(method_name)
+            spare, covers = row.split("\t")
+            covers = covers.replace("covered by ", "")
+            kept_tests |= {cover.split("::")[-1].split(".")[-1] for cover in covers.split(", ")}
+            table += f"| {spare.split(':')[-1]} | {covers} |\n"
         kept_pattern = "|".join(sorted(kept_tests))
         body = "## Summary\n\nRemove spare tests that every break keeps as covered. Each row is a spare test and the kept test that covers all its breaks.\n\n"
         body += "| Spare test | Covered by |\n"
-        body += "|---|---|\n"
-        for row in rows[:-1]:
-            spare, covers = row.split("\t")
-            body += f"| {spare.split(':')[-1]} | {covers.replace('covered by ', '')} |\n"
+        body += "|---|---|\n" + table
         body += f"\n{rows[-1]}\n\n"
         body += "## Steps\n\n"
         body += "1. Read each pair above: the spare test and its kept cover. Keep the spare test only if it guards a refusal, secret, spend, lost work, or a gate its name does not show.\n"

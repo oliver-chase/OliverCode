@@ -121,7 +121,7 @@ def spend_line(data: dict) -> str:
     day, shown = date.today(), f"spend-shown-{date.today()}"
     if not owner_typed(data) or saved_state.path(f"marks/{shown}").exists():  # read without making the folder
         return ""
-    from lib import agent_loop, intake, local_config, usage_sessions
+    from lib import agent_loop, intake, local_config
     since = datetime.combine(day, datetime.min.time()).timestamp()
     state = saved_state.read(saved_state.path("marks/spend-day.json"))
     if state.get("since") == since and time.time() - state.get("walked", 0) < SPEND_WALK_EVERY:  # the folder was walked a few minutes ago

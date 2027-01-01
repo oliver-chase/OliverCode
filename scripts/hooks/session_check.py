@@ -158,7 +158,6 @@ def job_notes() -> list[str]:
 def checkout_notes() -> list[str]:
     """Names an OliverCode checkout that holds commits origin/main lacks (#785); runs no git merge, since scheduled maintenance does the fast-forward (#901)."""
     try:
-        from lib import main_checkout
         from lib.local_config import OC_ROOT
         ahead = main_checkout.ahead_refusal(OC_ROOT) or main_checkout.stale_refusal(OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session

@@ -126,7 +126,6 @@ def file_ref_scan(skill_dirs):
         held = [p for p in skill.rglob("*") if p.is_file()]
         names = {p.name for p in held}
         paths = {"/".join(p.relative_to(skill).parts) for p in held}
-        names |= {q.rsplit("/", 1)[-1] for q in paths}
         allowed_roots = SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}
         for f in held:
             parts = f.relative_to(skill).parts

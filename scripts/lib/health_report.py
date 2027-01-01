@@ -45,7 +45,7 @@ def included(problems: list[Problem]) -> list[Problem]:
 def decisions(problems: list[Problem]) -> list[str]:
     """One line for each failure the owner must settle, with its fix or else NO_ADVICE. A warning, a pass or a skip is no decision."""
     return [line if ". Fix: " in line else f"{line}. Recommend: {NO_ADVICE}"
-            for level, line in lines([p for p in included(problems) if p.level == "FAIL"]) if level == "FAIL"]
+            for _, line in lines([p for p in included(problems) if p.level == "FAIL"])]
 
 
 def summary(sections: list[Section]) -> int:
