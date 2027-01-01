@@ -47,6 +47,7 @@ Exit 1 on a refusal, with the reason. Tests: python3 -m unittest test_findings
 """
 import collections
 import json
+import os
 import re
 import subprocess
 import sys
@@ -263,7 +264,7 @@ def plan_record(led, session, groups):
     back to one story per job for a finding no group names. A later pass over the same ledger adds its groups to the
     recorded plan, refusing a finding an earlier group names, and does not record the step twice."""
     _owner(led, session)
-    known = {f["id"] for f in led["findings"]}
+    known = {f["id"]: f for f in led["findings"]}
     held = {fid for g in (led.get("plan") or {}).get("groups", []) for fid in g["ids"]}
     for i, g in enumerate(groups):
         if lack := [k for k in PLAN_KEYS if not g.get(k)]:
@@ -273,6 +274,8 @@ def plan_record(led, session, groups):
         unknown = [fid for fid in g["ids"] if fid not in known]
         if unknown:
             raise Refused(f"plan group {i} names {', '.join(unknown)}, no finding by that id. Fix: use ids from the ledger")
+        if len({_kind(known[fid]) for fid in g["ids"]}) > 1:
+            raise Refused(f"plan group {i} mixes gates. Fix: put the findings that need the owner in a group of their own")
         again = [fid for fid in g["ids"] if fid in held]
         if again:
             raise Refused(f"plan group {i} names {', '.join(again)}, which a recorded group already names. Fix: name each finding in one group only")
@@ -337,6 +340,12 @@ def _join(keep, other):
     return "; ".join(p for i, p in enumerate(parts) if _norm(p) not in [_norm(q) for q in parts[:i]])
 
 
+def _kind(row):
+    """The gate a finding is filed under: "none" files ready, "security" may be withheld, "owner" and "" (no gate answer, an older
+    record) are held for the owner. An unjudged finding has "" too."""
+    return (row.get("verdict") or {}).get("gate", "")
+
+
 def _confirmed(row):
     return (row["verdict"] or {}).get("status") == "confirmed"
 
@@ -380,13 +389,15 @@ def _merge(led, session):
         keys = [("defect", _norm(f["defect"]))] + [("where", f["lens"], w) for w in places]
         if f["rule"]:
             keys.append(("rule", _norm(f["rule"])))
+        gate = _kind(f) or "none"  # an unjudged finding joins an ungated one
+        keys = [(gate, *k) for k in keys]  # findings with different gates never merge
         target = next((by_key[k] for k in keys if k in by_key), None)
         if target is None:
             kept.append(f)
             target = f
         else:
             _absorb(target, f, led)
-        for k in keys + [("where", target["lens"], loc) for loc in map(_location, target["where"]) if loc]:
+        for k in keys + [(gate, "where", target["lens"], loc) for loc in map(_location, target["where"]) if loc]:
             by_key.setdefault(k, target)
     led["findings"] = kept
 
@@ -454,9 +465,9 @@ def _cell(text):
     return " ".join(str(text).replace("|", "\\|").split())
 
 
-def run(args, cwd=None, input=None):
+def run(args, cwd=None, input=None, env=None):
     """Every command this module starts goes through here, so a test can answer gh and the gates without a network."""
-    return subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True, env=env)
 
 
 def _path(where):
@@ -553,6 +564,8 @@ def _finding_row(f):
     if f["verdict"]["status"] == "unproven":
         return _line(lens, "Unproven, no priority", f["id"], where, f["defect"], f"Blocker: {f['verdict']['blocker']}", "", "")
     issue = f"#{f['issue']}" if f["issue"] else f"Dropped: {f['reason']}"
+    if f.get("reason") == SECURITY_HELD:
+        return _line(lens, f["priority"], f["id"], "", SECURITY_HELD, "", "", issue)
     return _line(lens, f["priority"], f["id"], where, f["defect"], f["evidence"], f["fix"], issue)
 
 
@@ -713,13 +726,15 @@ def group(found, plan=None):
     groups = []
     for g in (plan or {}).get("groups", []):
         fs = [eligible[fid] for fid in g["ids"] if fid in eligible]
+        if len({_kind(f) for f in fs}) > 1:
+            continue  # a group that mixes gates files by job, so no story carries text written about a gated finding
         grouped_ids.update(g["ids"])
         if fs:
             groups.append(fs)
     jobs = {}
     for f in sorted((f for fid, f in eligible.items() if fid not in grouped_ids),
                     key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
-        jobs.setdefault(f.get("job") or f["id"], []).append(f)
+        jobs.setdefault((f.get("job") or f["id"], _kind(f)), []).append(f)
     return groups + list(jobs.values())
 
 
@@ -904,9 +919,9 @@ def _design_match(design, files):
     return next((i for i, row in enumerate(design) if any(p in row.get("files", ()) for p in files)), None)
 
 
-def _gate(cmd, what, cwd):
+def _gate(cmd, what, cwd, env=None):
     try:
-        r = run(cmd, cwd=cwd)
+        r = run(cmd, cwd=cwd, env=env)
     except OSError as e:
         raise Refused(f"{what} did not run ({e}). Fix: install the tool, then run again")
     if r.returncode != 0:
@@ -941,14 +956,15 @@ def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=N
     if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:
         raise Refused(f"{', '.join(unheld)} is held by no story. Fix: the story for its job must carry the finding")
     fmt = [sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"]
+    env = {**os.environ, "OLIVERCODE_HEADLESS": "1"} if plan else None  # the recorded plan's reader is the role read the format check asks for
     try:
-        out = run(fmt, cwd=target).stdout
+        out = run(fmt, cwd=target, env=env).stdout
     except OSError:
         out = ""
     near = sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
     if near:
         text.write_text(body(epic, fs, files, near, new, rewrite=rewrite, target=target, plan=plan), encoding="utf-8")
-    _gate(fmt, f"{title}: story format", target)
+    _gate(fmt, f"{title}: story format", target, env)
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text), "--repo", repo],
           f"{title}: repo name check", target)
     fit = _gate(["olivercode", "board", "fit", str(text), "--title", title, "--config", str(config)],
@@ -968,6 +984,33 @@ def _marked(repo, led):
               "--jq", f'.[] | (.body // "") as $b | select($b | contains("<!-- audit:{led["audit"]} ")) | '
                       f'"\\(.number) \\(.id) \\($b | capture("<!-- audit:{led["audit"]} (?<k>[^ ]+) -->").k)"')
     return {key: (int(n), int(i)) for n, i, key in (line.split() for line in out.splitlines() if line.strip())}
+
+
+SECURITY_HELD = "a security finding: the owner reads it in the local audit record"  # the only words any posted text holds about it
+
+
+def withhold(led, repo):
+    """Sets each confirmed security finding aside with a reason, no issue, unless the repo says it is private. Returns how many it set aside."""
+    from lib import repo_state  # noqa: PLC0415  lib loads by path
+    open_ = [f for f in led["findings"] if _confirmed(f) and _kind(f) == "security" and not f["issue"] and not f.get("reason")]
+    if open_ and repo_state.repo_visibility(tuple(repo.split("/"))) != ("private", ""):
+        for f in open_:
+            f["reason"] = SECURITY_HELD
+    return len(open_)
+
+
+def audit_epic(path, led, story=None):
+    """The epic the audit files under: the audit story's own, else the one the ledger holds, else one made here. Its number is saved before any story."""
+    if not led.get("epic"):
+        repo = _slug(led["target"])[1]
+        body = json.loads(_gh(f"gh could not read #{story}", "api", f"repos/{repo}/issues/{story}") or "{}").get("body") or "" if story else ""
+        found = re.search(r"^Epic:\s*#(\d+)", body, re.M)
+        known = _marked(repo, led).get("epic")
+        led["epic"] = found.group(1) if found else str(known[0]) if known else _gh(
+            "gh could not make the audit's epic", "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title=Audit of {Path(led['target']).name}",
+            "-f", f"body=The stories of one audit.\n\n{_mark(led, 'epic')}", "--jq", ".number").strip()
+        save(path, led)
+    return led["epic"]
 
 
 def _owe(led, number, status, kind, priority, size):
@@ -1094,11 +1137,15 @@ def stories(path, led, session, epic, design=None, dry_run=False):
         need = ("label",) if row.get("label") == "keep" else DESIGN_KEYS
         if lack := [k for k in need if not row.get(k)]:
             raise Refused(f"design row {i} lacks {', '.join(lack)}. Fix: give each row {', '.join(DESIGN_KEYS)}")
+    from lib import owner_queue  # noqa: PLC0415
     from lib.open_issues import HELD_LABEL  # noqa: PLC0415
+    if not dry_run:
+        withhold(led, repo)
+        save(path, led)
     rewrites = led.setdefault("rewrites", {})
     stage_epics = led.setdefault("stage_epics", {})
     recorded_plan = led.get("plan")
-    groups, failed, refused, filed, design_filed = group(led["findings"], recorded_plan), False, [], 0, 0
+    groups, failed, refused, filed, design_filed, held = group(led["findings"], recorded_plan), False, [], 0, 0, 0
     if "audit" not in led:
         led["audit"] = uuid.uuid4().hex[:12]  # a ledger from before the mark gets its id at its first filing
         if not dry_run:
@@ -1165,13 +1212,21 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     if not dry_run:
                         save(path, led)
                     continue
+                kind = _kind(f)
+                if kind == "security" and owner_queue.holds_secret(text.read_text(encoding="utf-8")):
+                    for x in fs:
+                        x["reason"] = SECURITY_HELD
+                    save(path, led)
+                    continue
                 if dry_run:
                     print(f"{ids} | {_folder(f)} | {title} | {pri} | {_size(fs)} | {', '.join(files)}")
                     continue
-                number = _file(ctx, target, title, text, ",".join(x["id"] for x in fs), owed=("Ready", "Story", pri, _size(fs)),
+                needs_owner = kind in ("owner", "")
+                number = _file(ctx, target, title, text, ",".join(x["id"] for x in fs), labels=(HELD_LABEL,) if needs_owner else (),
+                               owed=("Backlog" if needs_owner else "Ready", "Story", pri, _size(fs)),
                                hold=lambda n: [x.update(issue=n) or x.pop("refused", None) for x in fs])
-                filed += 1
-                print(f"filed #{number} {title} ({ids}, {pri}, {_size(fs)})")
+                filed, held = filed + 1, held + needs_owner
+                print(f"filed #{number} {title} ({ids}, {pri}, {_size(fs)}{', held in Backlog' if needs_owner else ''})")
         except BaseException:
             failed = True
             raise
@@ -1180,6 +1235,8 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                 _batch(path, led, config, led["target"], failed or bool(refused or led.get("unlinked")))
     verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {filed + design_filed} issues"
     print(f"stories: {len(groups)} {verb}, {sum(map(len, groups))} findings, {time.perf_counter() - t0:.2f}s")
+    if kept := sum(f.get("reason") == SECURITY_HELD for f in led["findings"]) + held:
+        print(f"needs the owner: {kept} ({held} stories held in Backlog, the rest kept in the local record)")
     unlinked = [f"#{n} is filed but not linked to #{u['epic']}" for n, u in led.get("unlinked", {}).items()]
     if refused or unlinked:
         raise Refused("; ".join(refused + unlinked) + ". Fix: change what is refused or link what is unlinked, then run filing again")

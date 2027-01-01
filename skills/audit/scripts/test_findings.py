@@ -25,7 +25,7 @@ from lib import gh_budget  # noqa: E402
 def fake_run(calls, issues=(), answer=lambda args, line: None):
     """Stands in for findings.run: records each command, answers gh issue list with `issues`, files as issue 100+n.
     `answer` takes the arguments and their joined line, and a (code, stdout, stderr) it returns wins."""
-    def run(args, cwd=None, input=None):
+    def run(args, cwd=None, input=None, env=None):
         calls.append(args)
         line, out = " ".join(args), ""
         if given := answer(args, line):
@@ -568,6 +568,122 @@ class Pipeline(Base):
         self.assertIn("not linked to #1", out)
         self.assertNotIn("board refused", out)
 
+    def held(self, *defects, lens="Accuracy", gate=None):
+        """Findings confirmed with their gate, and the calls a `stories` run makes."""
+        for i, d in enumerate(defects):
+            findings.add(self.led, "skills", item(where=f"skills/f{i}.md:1", defect=d, lens=lens))
+        self.cross_all()
+        for f in self.led["findings"]:
+            confirm(self.led, f["id"])
+            if gate is not None:
+                f["verdict"]["gate"] = gate
+        findings.save(self.path, self.led)
+
+    def stories_run(self, answer=lambda args, line: None):
+        calls, posted = [], []
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead",
+                                 run=fake_run(calls, answer=lambda a, line: answer(a, line) or collect_bodies(posted)(a, line)))
+        return code, out, calls, posted
+
+    def test_a_finding_that_needs_the_owner_is_filed_held_in_backlog_and_the_owner_gets_one_count(self):
+        self.held("unused module", lens="leftovers")
+        code, out, calls, _ = self.stories_run()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(1, len([c for c in calls if "labels[]=held-in-backlog" in c]))
+        self.assertEqual(1, out.count("needs the owner: 1"))
+
+    def test_a_security_finding_in_a_public_repo_makes_no_issue_and_posts_only_the_count(self):
+        self.held("leaks a password", "wrong count")
+        code, out, calls, posted = self.stories_run()
+        secret, other = findings.load(self.path)["findings"]
+        self.assertEqual((secret["reason"], bool(other["issue"])), (findings.SECURITY_HELD, True))
+        self.assertEqual(1, len([c for c in calls if "title=wrong count" in " ".join(c)]))
+        self.assertFalse([b for b in posted if "password" in b])
+        self.assertNotIn("password", findings._finding_row(secret))
+        self.assertIn("needs the owner: 1", out)
+
+    def test_one_job_with_an_ordinary_and_a_gated_finding_files_two_stories_and_only_the_gated_is_held(self):
+        self.held("wrong count", "unused module")
+        self.led["findings"][1]["verdict"]["gate"] = "owner"
+        for f in self.led["findings"]:
+            f["job"] = "one-job"
+        findings.save(self.path, self.led)
+        self.assertEqual([[f["id"] for f in g] for g in findings.group(self.led["findings"])], [["F1"], ["F2"]])
+        plain, gated = self.led["findings"]
+        with self.assertRaisesRegex(findings.Refused, "mixes gates"):
+            findings.plan_record(self.led, "lead", [plan_group([plain["id"], gated["id"]])])
+        code, out, calls, _ = self.stories_run()
+        self.assertEqual(1, len([c for c in calls if "labels[]=held-in-backlog" in c]))
+
+    def test_an_ordinary_and_a_security_finding_on_one_line_stay_two_findings(self):
+        findings.add(self.led, "skills", item(where="a.py:1", defect="leaks a password"))
+        findings.add(self.led, "skills", item(where="a.py:1", defect="wrong count"))
+        self.assertEqual(2, len(self.led["findings"]))  # the same place and lens, so merged before a verdict
+        self.led["findings"][0]["verdict"] = {"status": "confirmed", "gate": "security"}
+        self.led["findings"][1]["verdict"] = {"status": "confirmed", "gate": "none"}
+        findings._merge(self.led, "lead")
+        self.assertEqual(([f["id"] for f in self.led["findings"]], self.led["merged"]), (["F1", "F2"], {}))
+
+    def test_a_confirmed_finding_with_no_gate_is_held_for_the_owner(self):
+        self.held("wrong count")
+        del self.led["findings"][0]["verdict"]["gate"]
+        findings.save(self.path, self.led)
+        code, out, calls, _ = self.stories_run()
+        self.assertEqual(1, len([c for c in calls if "labels[]=held-in-backlog" in c]))
+
+    def file_now(self, reply, stories=(), story=None, answer=lambda args, line: None):
+        """Runs audit.file_findings on the ledger with the grouping reader's `reply`, and returns (calls, ledger)."""
+        calls, self.format_envs, base = [], [], fake_run([], answer=answer)
+
+        def run(args, cwd=None, input=None, env=None):
+            calls.append(args)
+            if "check_story_format.py" in " ".join(args):
+                self.format_envs.append((env or {}).get("OLIVERCODE_HEADLESS"))
+            return base(args, cwd, input, env)
+        self.led["steps"] = [s for s in audit.route_steps("whole") if s not in ("plan", "file", "report")]
+        findings.save(self.path, self.led)
+        gh = lambda args, **_: findings.run(["gh", *args])  # noqa: E731
+        with mock.patch.object(findings, "run", run), mock.patch.object(gh_budget, "run", gh), \
+                mock.patch("lib.model.run_cli", return_value={"structured": reply}), mock.patch("lib.open_issues.fetch", return_value=list(stories)), \
+                mock.patch.dict("os.environ", {"OLIVERCODE_HOME": self.tmp.name}):
+            audit.file_findings(str(self.target), self.path, "lead", story)
+        return calls, findings.load(self.path)
+
+    def test_an_open_story_that_holds_a_finding_gets_no_issue_and_its_number_is_recorded(self):
+        self.judged("skills/a.md:1")
+        self.led["epic"] = "5"
+        calls, led = self.file_now({"groups": [], "covered": [{"id": "F1", "story": 77}]}, [{"number": 77, "title": "t", "body": ""}])
+        self.assertEqual((led["findings"][0]["issue"], "file" in led["steps"]), (77, True))
+        self.assertFalse([c for c in calls if "title=" in " ".join(c)])
+
+    def test_an_audit_with_no_epic_makes_one_and_saves_its_number_before_any_story(self):
+        self.judged("skills/a.md:1")
+        saved = []
+        real = findings.save
+        with mock.patch.object(findings, "save", lambda p, led: (saved.append(led.get("epic")), real(p, led))[1]):
+            calls, led = self.file_now({"groups": [], "covered": []}, answer=lambda a, line: (0, "42\n", "") if "title=Audit of" in line else None)
+        self.assertEqual(led["epic"], "42")
+        self.assertIn("42", saved)
+        story = next(i for i, c in enumerate(calls) if "title=defect skills/a.md" in " ".join(c))
+        self.assertLess(next(i for i, c in enumerate(calls) if "title=Audit of" in " ".join(c)), story)
+        self.assertTrue(any("issues/42/sub_issues" in " ".join(c) for c in calls))
+
+    def test_an_audit_story_in_a_drain_files_under_its_own_epic_and_the_plan_reader_is_the_role_read(self):
+        self.judged("skills/a.md:1")
+        body = json.dumps({"body": "Epic: #7\nPriority: P1."})
+        reply = {"groups": [plan_group(["F1"])], "covered": []}
+
+        def answer(args, line):
+            if "check_story_format.py" in line:
+                return None
+            if line.endswith("repos/acme/widgets/issues/9"):
+                return 0, body, ""
+        calls, led = self.file_now(reply, story=9, answer=answer)
+        self.assertEqual(led["epic"], "7")
+        self.assertEqual(set(self.format_envs), {"1"})  # the plan's reader is the role read, so its story passes the role check
+        self.assertTrue(any("issues/7/sub_issues" in " ".join(c) for c in calls))
+        self.assertFalse(any("title=Audit of" in " ".join(c) for c in calls))
+
     def file_all(self, answer):
         """Runs `stories` with a fake gh `answer` and returns the exit code."""
         return self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))[0]
@@ -681,16 +797,16 @@ class Pipeline(Base):
 
     def test_a_finding_in_removed_code_is_held_and_a_p0_there_is_patched(self):
         findings.add(self.led, "skills", item(where="skills/old.md:1", defect="stale guidance"))
-        findings.add(self.led, "skills", item(where="skills/old.md:2", defect="leaks a token"))
+        findings.add(self.led, "skills", item(where="skills/old.md:2", defect="miscounts a token"))
         self.cross_all()
         for f in self.led["findings"]:
-            confirm(self.led, f["id"], "P0" if "leaks" in f["defect"] else "P1")
+            confirm(self.led, f["id"], "P0" if "miscounts" in f["defect"] else "P1")
         findings.save(self.path, self.led)
         design_file = write_design(self.tmp.name, [design_row()])
         posted, batches, calls = [], [], []
         base = fake_run(calls, answer=collect_bodies(posted))
 
-        def run(args, cwd=None, input=None):
+        def run(args, cwd=None, input=None, env=None):
             if "batch_project.py" in " ".join(args) and input:
                 batches.append(json.loads(input)["issues"])
             return base(args, cwd=cwd, input=input)
@@ -706,7 +822,7 @@ class Pipeline(Base):
         removed = next(b for b in posted if b.startswith("**Removed**"))
         self.assertIn("Files area: skills/old.md", removed)
         f1 = next(f for f in led["findings"] if f["defect"] == "stale guidance")
-        f2 = next(f for f in led["findings"] if f["defect"] == "leaks a token")
+        f2 = next(f for f in led["findings"] if f["defect"] == "miscounts a token")
         self.assertEqual(f1["issue"], rewrite)
         self.assertIn(f"{f1['id']} held by rewrite #{rewrite}", out)
         self.assertNotEqual(f2["issue"], rewrite)

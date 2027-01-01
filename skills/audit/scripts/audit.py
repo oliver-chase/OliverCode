@@ -4,7 +4,7 @@ STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` c
     audit.py run TARGET --session S [--story N] [--route whole]   # read every pending file in waves, save each finding in the ledger, then mark the files read
         # and have a fresh checker per file judge every finding that has no verdict (the verify step); on the whole route, once no file is pending, it then
         # records the map and outcome steps, runs the leftover search and cut measure (cut), the app (screens) and one reader over the findings, those results,
-        # docs/SYSTEM-MAP.md and docs/PRODUCT.md (system), whose findings a fresh checker judges
+        # docs/SYSTEM-MAP.md and docs/PRODUCT.md (system), whose findings a fresh checker judges; last it files what was confirmed (file_findings)
 A chat and a drain both call `run`. Exit 1 names the session that holds an open audit. Tests: python3 -m unittest test_audit
 """
 import os
@@ -329,6 +329,73 @@ def read_system(target, path, session, story=None, stop=lambda: ""):
     _record(path, session, "system")
 
 
+def _plan_shape():
+    """The JSON the grouping reader's reply must fit: one group for each root cause, and the open stories that already hold a finding."""
+    import findings
+    text, num = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
+    group = {"type": "object", "properties": {k: num if k == "ids" else text for k in findings.PLAN_KEYS}, "required": list(findings.PLAN_KEYS)}
+    held = {"type": "object", "properties": {"id": text, "story": {"type": "integer"}}, "required": ["id", "story"]}
+    return {"type": "object", "properties": {"groups": {"type": "array", "items": group}, "covered": {"type": "array", "items": held}},
+            "required": ["groups", "covered"]}
+
+
+def _group_reader(target, led, open_stories):
+    """One reader over the findings left to file and the open stories: their filing plan, and the findings an open story already holds."""
+    import findings
+    from lib import agent_loop, model
+    left = [f for f in led["findings"] if findings._confirmed(f) and not f["issue"] and not f.get("reason")]
+    prompt = ("You are planning the stories of one audit. Make no edits. Group the findings below by root cause, one group for each, giving each group "
+              f"{', '.join(findings.PLAN_KEYS)}: ids are finding ids, priority is P0, P1 or P2. Never put findings with different gates in one group. "
+              "A finding an open story below already covers goes in `covered` with that story's number, and in no group.\n\nFindings:\n"
+              + "\n".join(f"{f['id']} [gate {findings._kind(f) or 'none given'}]: {f['defect']} | where {', '.join(f['where'])} | fix {f['fix']}" for f in left)
+              + "\n\nOpen stories:\n" + "\n".join(f"#{i['number']} {i['title']}: {' '.join((i.get('body') or '').split())[:300]}" for i in open_stories))
+    try:
+        reply = model.run_cli(prompt, str(target), allowed_tools=agent_loop.READER_TOOLS, max_turns=30, timeout=900, model="sonnet", schema=_plan_shape())
+    except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
+        raise Refused(f"the grouping reader failed: {exc}") from exc
+    got = reply.get("structured")
+    if reply.get("error") or reply.get("code") or not (isinstance(got, dict) and isinstance(got.get("groups"), list) and isinstance(got.get("covered"), list)):
+        raise Refused("the grouping reader's reply was not the plan shape. Fix: run the audit command again")
+    return got
+
+
+def file_findings(target, path, session, story=None):
+    """File what the audit confirmed, once the steps before filing ran: under the audit story's own epic, else one made here and saved first.
+    A security finding in a public repo is set aside before the grouping reader starts. That reader sees the open stories and groups the
+    rest, and the plan step is recorded on a route that has one. A finding an open story holds keeps its number, a group that needs the
+    owner is filed held in Backlog, and the file step is recorded once no story is refused. Refused with the stories' reasons otherwise."""
+    import findings
+    with failure_log.locked(Path(path)):
+        led = findings.load(path)
+        if _due_step(led) not in ("plan", "file"):
+            return
+        epic = findings.audit_epic(path, led, story)
+        repo = findings._slug(target)[1]
+        findings.withhold(led, repo)
+        findings.save(path, led)
+    covered, groups = [], []
+    if _due_step(led) == "plan":
+        from lib import open_issues
+        stories = open_issues.fetch(repo) or []
+        got = _group_reader(target, led, stories)
+        groups = got["groups"]
+        covered = [c for c in got["covered"] if c["story"] in {i["number"] for i in stories}]
+    with failure_log.locked(Path(path)):
+        led = findings.load(path)
+        if _due_step(led) == "plan":
+            try:
+                findings.plan_record(led, session, groups)
+            except findings.Refused as exc:  # the audit still ends: each job files as its own story
+                print(f"plan refused, filing by job: {exc}")
+                findings.plan_record(led, session, [])
+        for c in covered:
+            findings.file_issue(led, session, c["id"], c["story"])
+        findings.save(path, led)
+        findings.stories(path, led, session, epic)
+        findings._record_step(led, session, "file")
+        findings.save(path, led)
+
+
 def _whole(target, path, session, story, stop):
     """The whole-target route's steps after verify, each when it is the step due: cut, screens, the system reader, then a fresh checker over what it found."""
     import findings
@@ -380,7 +447,7 @@ def main(argv):
         return 2
     opts = dict(zip(args[2::2], args[3::2]))
     try:
-        _, led, left = run(args[1], opts.get("--session", ""), opts.get("--story"), opts.get("--route", "whole"))
+        path, led, left = run(args[1], opts.get("--session", ""), opts.get("--story"), opts.get("--route", "whole"))
     except Refused as exc:
         print(f"REFUSED: {exc}")
         return 1
@@ -391,8 +458,15 @@ def main(argv):
         print(f"unjudged: {', '.join(unjudged)}. Run again to check them")
     gated = [f"{f['id']} {f['verdict']['gate']}" for f in led["findings"] if (f.get("verdict") or {}).get("gate") in ("owner", "security")]
     if gated:
-        print(f"gated: {', '.join(gated)}, the owner's or a security call before filing")
+        print(f"gated: {', '.join(gated)}, filed held for the owner, or kept in the local record when they are security findings in a public repo")
     print(f"{len(led['findings'])} findings in the ledger, {len(left)} files still pending")
+    if not left and not unjudged:
+        import findings
+        try:
+            file_findings(args[1], path, opts.get("--session", ""), opts.get("--story"))
+        except (Refused, findings.Refused) as exc:
+            print(f"REFUSED: {exc}")
+            return 1
     return 0
 
 
