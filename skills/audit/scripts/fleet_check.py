@@ -4,7 +4,8 @@
 Usage:
     fleet_check.py [repo]   # the voice scan of every tracked markdown file
 
-Each line of output is a voice finding as `file:line`, or the voice status line.
+Output is the `== Voice` heading, each voice finding as `file:line: kind`, then the `voice:` status line, or `voice: skipped` when no
+voice file is configured. A repo archived on GitHub prints one `skip REPO: archived on GitHub` line instead and exits 0.
 Exit status is 1 when anything is flagged. It edits nothing.
 Tests: python3 -m unittest test_fleet_check   (from this scripts/ folder)
 """

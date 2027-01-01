@@ -13,6 +13,7 @@ returned value altered, one break at a time. It is listed only when it catches o
 A test that runs a child process in the repo is kept and counted as not judged. Breaks run only
 while load_guard.py allows mutations. Each file's tests first run once unbroken in the scratch copy, and a test that fails there is kept and catches no break.
 Above a tenth of the file erroring it reports no result (exit 1).
+Before it starts it removes the overlap- scratch folders and result files that no run has changed for a day, as a killed run leaves them.
 It edits nothing in the repo and exits 0 on a finished run.
 """
 
@@ -39,6 +40,8 @@ from load_guard import advice
 
 HARM = re.compile(r"secret|token|credential|leak|spend|budget|cost|limit|refus|lost|loss|unmerged|uncommitted|keep|kept|never|restores|left_alone|saved|cap|nothing", re.I)
 BREAK_SECONDS = 300
+STALE_SECONDS = 86400  # a scratch folder or result file no run has changed for this long is a killed run's leftover
+SCRATCH = re.compile(r"overlap-[0-9a-f]{12}(\.jsonl)?")  # the names screen gives its scratch folder and its result file
 
 
 def covered(test, root, children=None):
@@ -277,8 +280,29 @@ def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, jobs, 
     return results_local
 
 
+def newest(path):
+    """The latest modification time of a path, and of everything under it when it is a folder."""
+    return max(os.path.getmtime(p) for p in [path, *Path(path).rglob("*")])
+
+
+def clear_killed_runs():
+    """Removes the scratch folders and result files of earlier runs that no run has changed for a day. A run killed before its own
+    cleanup leaves them; a run still working changes its folder, so its folder is newer than a day."""
+    for p in Path(tempfile.gettempdir()).iterdir():
+        if SCRATCH.fullmatch(p.name):
+            try:
+                stale = time.time() - newest(p) > STALE_SECONDS
+            except OSError:
+                continue  # a run that finishes while this one reads its folder removes it: it is not stale
+            if stale and p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            elif stale:
+                p.unlink(missing_ok=True)
+
+
 def screen(path):
     """(rows, report) for one test file: each spare test with the kept test that covers it, or None with a reason."""
+    clear_killed_runs()
     load_avg, cores = os.getloadavg()[0], os.cpu_count() or 1
     if not advice(load_avg, cores)[1]:
         return None, "no result: load_guard.py does not allow mutations now"

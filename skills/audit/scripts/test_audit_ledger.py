@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from _support import commit_paths, git, scratch_repo, temp_dir, write_files
@@ -72,6 +73,18 @@ class LedgerTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(audit_ledger.main(argv), 0)
         self.assertEqual(audit_ledger.pending(root), [])
+
+    def test_marking_fifty_files_with_one_uncommitted_asks_git_for_the_changes_at_most_twice_and_names_that_file(self):
+        names = [f"f{n}.py" for n in range(50)]
+        root = scratch_repo(temp_dir(self), files={n: "x = 1\n" for n in names})
+        write_files(root, {"f7.py": "x = 2\n"})
+        paths_file = root / "paths.txt"
+        paths_file.write_text("\n".join(names) + "\n")
+        with patch.object(audit_ledger, "git", wraps=audit_ledger.git) as git_calls:
+            out = pending_listing(root, "--mark", str(paths_file))
+        changes = [c for c in git_calls.call_args_list if "diff" in c.args]
+        self.assertLessEqual(len(changes), 2)
+        self.assertEqual(["f7.py: commit it first, then mark"], [l for l in out.splitlines() if "commit it first" in l])
 
     def test_mark_reads_a_file_list_whose_paths_hold_spaces(self):
         import contextlib, io

@@ -209,7 +209,7 @@ def _screens_record(led):
     bodies = []
     if screens.app_command(target):
         repo = _slug(target)[1]
-        bodies = [x["body"] or "" for x in json.loads(_gh(f"gh could not list the issues of {repo}", "issue", "list", "-R", repo, "--state", "all", "--limit", "10000", "--json", "body"))]
+        bodies = [x["body"] or "" for x in _issues(repo, "body")]
     record = screens.audit(target, bodies)
     print(screens.table(record))
     return record
@@ -496,6 +496,11 @@ def _gh(failure, *args, fix="check gh auth, then run again"):
     return r.stdout
 
 
+def _issues(repo, fields):
+    """Every issue of a repo, open and closed, with the JSON `fields` asked for."""
+    return json.loads(_gh(f"gh could not list the issues of {repo}", "issue", "list", "-R", repo, "--state", "all", "--limit", "10000", "--json", fields))
+
+
 def _parse_verdict_lines(source, claims):
     """Parse verdict lines into rows with lens and location extracted from claims."""
     rows = []
@@ -682,8 +687,7 @@ def report_full(led, session, target):
     state = {}
     if by_issue:
         repo = _slug(target)[1]
-        issues = json.loads(_gh(f"gh could not list the issues of {repo}", "issue", "list", "-R", repo, "--state", "all",
-                                "--limit", "10000", "--json", "number,state,stateReason"))
+        issues = _issues(repo, "number,state,stateReason")
         state = {x["number"]: "Open" if x["state"] != "CLOSED"
                  else "Closed, not planned" if x["stateReason"] == "NOT_PLANNED" else "Done" for x in issues}
     open_rows = [f for f in led["findings"] if not f["issue"] and f["verdict"]["status"] != "rejected"]

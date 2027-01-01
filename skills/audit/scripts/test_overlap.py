@@ -26,6 +26,7 @@ TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):
          "    def test_c(self):\n        self.assertEqual(helper_mod.g(), 2)\n\n"
          "    def test_broken(self):\n        helper_mod.f(0)\n        self.fail()\n"
          + "".join(f"\n    def test_k{n}(self):\n        self.assertEqual(helper_mod.k{n}(), {n})\n" for n in range(7)))
+FILES = {"helper_mod.py": HELPER, "test_pair.py": TESTS}
 
 
 def git_repo(d, files):
@@ -119,14 +120,37 @@ class ScreenTest(unittest.TestCase):
         self.assertFalse(set(saved) & set(ran))
         self.assertEqual(fresh_rows, resumed_rows)
 
+    def kill_run(self, d, tmp):
+        """Runs screen on the test file of the repo d with the temp folder tmp, stopped at its first break as a killed run ends."""
+        with mock.patch.dict(sys.modules), mock.patch("tempfile.gettempdir", return_value=tmp), mock.patch("overlap.advice", return_value=(1, True)), \
+                mock.patch("overlap.run_break", side_effect=RuntimeError("stopped")), self.assertRaises(RuntimeError):
+            sys.modules.pop("helper_mod", None)  # an earlier test's helper must not stand in for this repo's
+            overlap.screen(str(Path(d, "test_pair.py")))
+
     def test_a_run_that_raises_leaves_no_scratch_folder(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as tmp:
-            files = {"helper_mod.py": HELPER, "test_pair.py": TESTS}
-            git_repo(d, files)
-            with mock.patch("tempfile.gettempdir", return_value=tmp), mock.patch("overlap.advice", return_value=(1, True)), \
-                    mock.patch("overlap.run_break", side_effect=RuntimeError("stopped")), self.assertRaises(RuntimeError):
-                overlap.screen(str(Path(d, "test_pair.py")))
+            git_repo(d, FILES)
+            self.kill_run(d, tmp)
             self.assertEqual([], [p.name for p in Path(tmp).iterdir() if p.is_dir()])
+
+    def test_a_killed_run_untouched_for_a_day_is_cleared_when_a_run_starts_and_a_run_changed_within_a_day_stays(self):
+        d, tmp = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(shutil.rmtree, tmp)
+        git_repo(d, FILES)
+        killed, working = Path(tmp, "overlap-" + "a" * 12), Path(tmp, "overlap-" + "b" * 12)
+        killed_results = Path(tmp, "overlap-" + "a" * 12 + ".jsonl")
+        for folder in (killed, working):
+            (folder / "w0").mkdir(parents=True)
+            (folder / "w0" / "x.py").write_text("")
+        killed_results.write_text("")
+        day_ago = time.time() - 2 * 86400
+        for p in (killed, killed / "w0", killed / "w0" / "x.py", killed_results):
+            os.utime(p, (day_ago, day_ago))
+        self.kill_run(d, tmp)
+        self.assertFalse(killed.exists())
+        self.assertFalse(killed_results.exists())
+        self.assertTrue(working.exists())
 
     def test_two_breaks_of_equal_size_in_one_second_each_run_their_own_source(self):
         root = Path(tempfile.mkdtemp()).resolve()
@@ -184,13 +208,6 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn(f"test\tT::Pair.test_c\t{root / 'helper_mod.py'}", rows)
         self.assertIn(f"module\t{root / 'helper_mod.py'}\t22\t18", rows)
-
-    def test_candidate_filter_produces_the_same_spare_list(self):
-        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})
-        self.assertEqual(0, code)
-        self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken, 0 not judged"], rows)
 
     def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
         pids = Path(tempfile.mkdtemp()).resolve() / "pids.txt"

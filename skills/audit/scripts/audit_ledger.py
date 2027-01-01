@@ -214,7 +214,8 @@ def main(argv):
         listing = [l.strip() for l in Path(args[args.index("--mark") + 1]).read_text(encoding="utf-8").splitlines() if l.strip()]
         findings = args[args.index("--findings") + 1] if "--findings" in args else None
         print(f"marked {mark(repo, listing, findings=findings)} file(s)")
-        stale = [p for p in listing if p in differs_from_head(repo)]
+        dirty = differs_from_head(repo)
+        stale = [p for p in listing if p in dirty]
         for p in stale:
             print(f"{p}: commit it first, then mark")
         return 1 if stale else 0

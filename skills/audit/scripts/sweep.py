@@ -10,7 +10,7 @@ Kinds:
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
-    similar      a function five lines or more, 70% or more alike to one in another tracked .py file
+    similar      a function five lines or more, or a markdown paragraph of 20 words or more, 70% or more alike to one in another tracked file of its kind
     unused-import  a name a .py file imports and never reads, bar __init__.py re-exports
     unused-value  a local name a function sets by plain assignment and neither it nor a nested function reads
     unused-method  a method in non-test code that no file names, bar dunders and classes with a base the repo does not define
@@ -179,7 +179,7 @@ def _cutoffs(tree, consts):
                 yield n.lineno, v
 
 
-def guard_rows(text, files, trees):
+def edge_rows(text, trees):
     """edge rows: a cutoff in a non-test script that no test of its module names, by its value or by
     a constant's name. A module's tests are test_<name>.py or any test that imports it."""
     consts = {rel: _constants(t) for rel, t in trees.items()}
@@ -398,7 +398,7 @@ def _dead_rows(rel, tree, seen, known):
     return rows
 
 
-def layout_rows(text, files, trees):
+def layout_rows(text, trees):
     """unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped).
     unused-value, unused-method and unreachable: see _dead_rows."""
     seen = collections.Counter(w for body in text.values() for w in WORD.findall(body))
@@ -485,8 +485,8 @@ def sweep(repo):
                     rows.append(("orphan", rel, "nothing outside its own tests names it"))
         if Path(rel).suffix in CODE and not is_test(rel):
             rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
-    return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
-            near_copies(text, files) + layout_rows(text, files, trees) +
+    return (rows + call_rows(trees) + test_rows(text, set(files), trees) + edge_rows(text, trees) +
+            near_copies(text, files) + layout_rows(text, trees) +
             call_shape_rows(trees) + weak_test_rows(trees, text) +
             architecture_rows(trees) + fail_open_rows(text, files, trees) + dependency_rows(text, files))
 
