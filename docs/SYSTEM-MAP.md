@@ -74,6 +74,10 @@ flowchart LR
 | Audit | Reads a repo end to end and files one rewrite for each scattered job. One command, `audit.py run`, runs every step, and a drain closes an audit story only when its record shows each step ran. Ask for an audit by name, or ask a size question (how a repo could be smaller), which runs its cut route, or say "audit the screens" to press every control of the app and read the table of what is wrong before anything is filed |
 | Status | Shows what is building, what landed, what needs you and the spend. Say "where are we" or run `olivercode where` |
 | Setup | Installs OliverCode and adopts a repo. `olivercode install`, `olivercode bootstrap REPO` |
+| Plan | Writes a structured plan as a dated file, `docs/plans/YYYY-MM-DD-<slug>.md`, and stops without executing it. Say "make a plan" or "pressure test this plan" |
+| Bug diagnosis | Walks a hard or failing bug through a feedback loop before any code changes. Say "diagnose this" or "debug this" |
+| Skill creation | Checks a request against existing skills, then builds a new skill or repairs one to the portable baseline. Say "new skill" or "make this skill portable" |
+| Owner queue | Holds the steps only the owner can take. `olivercode owner summary`, `olivercode owner list`, `olivercode owner done ID --answer "TEXT"` |
 
 ## Saved state
 
