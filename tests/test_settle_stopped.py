@@ -955,7 +955,7 @@ class SettleStopped(SettleStoppedCase):
         self.assertEqual(["No stopped story of o/r is judged: this account cannot push to o/r."], self.said)
         self.assertUntouched(io)
 
-    def test_a_judged_story_that_stops_again_queues_one_owner_line_and_starts_no_reviewer(self):
+    def test_a_judged_story_that_stops_again_queues_no_owner_line_and_starts_no_reviewer(self):
         io = SettleIo([issue(1), issue(2)])
         io.notes[2] = said(f"{drain_io.JUDGED}, earlier.")
         self.stop(1)

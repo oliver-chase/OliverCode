@@ -4,8 +4,6 @@ Each gate gets a case that MUST block and a case that MUST pass. The hook reads
 staged files from git, so every test copies a template repo that already holds the hook,
 stages a fixture, and runs the hook against it. Each class builds its template once.
 Nothing touches this checkout.
-
-Every `exit 1` in a gate has a test that fails when it becomes `true`.
 """
 
 import json

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
+from _support import REPO_ROOT, fake_health, health_results, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 import check_story_format
 from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 

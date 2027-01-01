@@ -1,4 +1,4 @@
-"""Tests for the launcher's invalid command, `board`, `bootstrap`, and removed jobs.
+"""Tests for the launcher's retired and invalid commands, `board fit`, `bootstrap`, the old-Python handoff and removed jobs.
 """
 
 import os

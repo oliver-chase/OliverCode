@@ -3,7 +3,6 @@ git call it runs on a story worktree, so a planted hook, filter or build script 
 import os
 import subprocess
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from _support import git, linked_worktree, load_script, scratch_repo, temp_dir

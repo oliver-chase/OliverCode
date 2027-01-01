@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base, EveryStepDecides
-from _support import fake_health, git, looked, quiet, scratch_repo
+from _support import fake_health, git, quiet, scratch_repo
 from lib.cli import MIN_PYTHON, python_version
-from lib import failure_log, health_checks, health_standards, launchd, maintain, maintain_state, owner_queue, placement, repo_repair, repo_state
+from lib import failure_log, health_standards, launchd, maintain, maintain_state, owner_queue, placement, repo_repair, repo_state
 
 
 class TestReport(Base):
@@ -334,7 +334,7 @@ class TestTidy(Base):
         open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
         self.assertEqual([], open_steps)
         log = (self.home / "maintenance.log").read_text()
-        self.assertIn(f"[REPORTED] tidy: dirty: 1 unproven worktree(s)", log)
+        self.assertIn("[REPORTED] tidy: dirty: 1 unproven worktree(s)", log)
         self.assertIn(str(c), log)
         self.assertIn("[REPORTED] in use: 1 worktree(s) stay while in use:", log)
         self.assertIn(f"{a} (used in the last 2 hours", log)

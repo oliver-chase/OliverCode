@@ -1,4 +1,4 @@
-"""Fleet and health commands do less work: a small failure log is never re-read."""
+"""failure_log.trim does not read a log that is under its keep limit."""
 
 import unittest
 from pathlib import Path

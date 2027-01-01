@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-import _support  # noqa: E402,F401  (puts scripts/ on the path)
 import audit
 import audit_ledger
 import findings
@@ -300,7 +299,7 @@ class CrossPass(Base):
 
 
 class OneReport(Base):
-    def test_a_confirmed_p2_held_by_neither_a_story_nor_a_reason_is_refused(self):
+    def test_a_confirmed_p2_is_held_until_a_story_or_a_reason_is_given(self):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
         self.cross_all()
         confirm(self.led, "F1", "P2")

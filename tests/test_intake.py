@@ -3,7 +3,6 @@
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -12,11 +11,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files  # noqa: E402
+from _support import access, commit_paths, git, quiet, recorded_writes, scratch_repo, temp_dir, write_files  # noqa: E402
 
-from lib import backlog_setup, board_api, failure_log, intake, maintain, owner_queue  # noqa: E402
-import batch_project  # noqa: E402
-from check_story_format import check_body  # noqa: E402
+from lib import backlog_setup, board_api, failure_log, intake, maintain  # noqa: E402
 
 
 class TestSizeAndPriority(unittest.TestCase):
