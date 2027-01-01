@@ -6,13 +6,12 @@ real one, and the helper tests inject a runner instead.
 
 import json
 import os
-import stat
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, run_hook, scratch_repo, temp_dir
+from _support import FAKE_GH, REPO_ROOT, fake_gh_path, git, load_script, quiet, run_hook, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher_archived")
 archived_guard = load_script("scripts/hooks/archived_guard.py", "archived_guard_under_test")
@@ -23,29 +22,15 @@ AUDIT = str(REPO_ROOT / "skills" / "audit" / "scripts")
 sys.path.insert(0, AUDIT)
 import fleet_check  # noqa: E402
 
-FAKE_GH = """#!/bin/sh
-case "$FAKE_GH_MODE" in
-  offline) echo "error connecting to api.github.com" >&2; exit 1;;
-  gone) echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1;;
-esac
-case " $FAKE_GH_ARCHIVED " in *" $3 "*) echo '{"isArchived": true}';; *) echo '{"isArchived": false}';; esac
-"""
-
-
 class FakeGh(unittest.TestCase):
     """A scratch fleet folder with one archived and one live checkout, and a fake gh that knows which is which."""
 
     def setUp(self):
         self.tmp = temp_dir(self, "olivercode-archived-", resolve=True)
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text(FAKE_GH)
-        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         self.fleet = self.tmp / "fleet"
         self.fleet.mkdir()
         env = mock.patch.dict(os.environ, {
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "OLIVERCODE_ARCHIVED": "on",
+            "PATH": fake_gh_path(self, FAKE_GH), "OLIVERCODE_ARCHIVED": "on",
             "OLIVERCODE_HOME": str(self.tmp / "home"),
             "FAKE_GH_ARCHIVED": "acme/old-app", "FAKE_GH_MODE": ""})
         env.start()

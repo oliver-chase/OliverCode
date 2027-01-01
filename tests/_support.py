@@ -100,6 +100,16 @@ def unseal_git(case):
     case.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))
 
 
+FAKE_GH = """#!/bin/sh
+case " $FAKE_GH_OFFLINE " in *" $3 "*) echo "error connecting to api.github.com" >&2; exit 1;; esac
+case "$FAKE_GH_MODE" in
+  offline) echo "error connecting to api.github.com" >&2; exit 1;;
+  gone) echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1;;
+esac
+case " $FAKE_GH_ARCHIVED " in *" $3 "*) echo '{"isArchived": true}';; *) echo '{"isArchived": false}';; esac
+"""  # the repos named in FAKE_GH_OFFLINE fail as offline, and FAKE_GH_MODE fails every repo, as `offline` or `gone`
+
+
 def fake_gh_path(case, script: str) -> str:
     """Write a fake `gh` SCRIPT to a scratch bin folder and return the PATH entry that puts it ahead of the real one."""
     bin_dir = temp_dir(case, "olivercode-fakegh-")

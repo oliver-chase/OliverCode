@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -33,15 +34,15 @@ class HealthBase(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
 
-
-class RemotesResolve(HealthBase):
     def repo(self, name, origin=None):
-        path = self.root / name
-        scratch_repo(path)
+        """A scratch repo under the test's root, with `origin` as its origin remote when given."""
+        path = scratch_repo(self.root / name)
         if origin:
             git(path, "remote", "add", "origin", origin)
         return path
 
+
+class RemotesResolve(HealthBase):
     def check(self, repos, stderr=None, code=128, signed_in=True):
         """The result with `gh auth status` faked and, when `stderr` is given, every ls-remote answering it. `self.probed` holds the URLs asked."""
         real_run, self.probed = subprocess.run, []
@@ -118,12 +119,6 @@ class ClaudeAuth(unittest.TestCase):
 
 
 class BranchRules(HealthBase):
-    def repo(self, name, origin=None):
-        path = scratch_repo(self.root / name)
-        if origin:
-            git(path, "remote", "add", "origin", origin)
-        return path
-
     def check(self, repos, rules, code=0):
         def runner(args, stdin=None):
             if code:
@@ -939,23 +934,48 @@ class ErrorEpic(HealthBase):
 
 
 class ParallelStandardsChecks(HealthBase):
-    """Tests for parallel reads of GitHub checks in _check_standards (#3676)."""
+    """Tests for parallel reads of GitHub checks in _check_standards."""
 
     def setUp(self):
         super().setUp()
         self.oc = self.root / "oc"
         self.oc.mkdir()
-        self.repos = []
-        for i in range(3):
-            repo = self.root / f"repo{i}"
-            scratch_repo(repo)
-            (repo / "QUALITY_BASELINE.md").write_text("")
-            git(repo, "remote", "add", "origin", f"https://github.com/owner/repo{i}.git")
-            (repo / "docs").mkdir()
-            (repo / "docs" / "backlog-config.json").write_text(
-                json.dumps({"repoOwner": "owner", "repoName": f"repo{i}", "projectOwner": "owner", "projectNumber": i})
-            )
-            self.repos.append((f"repo{i}", repo))
+        self.repos = [(f"repo{i}", self.add_repo(i)) for i in range(3)]
+
+    def add_repo(self, i):
+        """repo{i}: a scratch checkout on GitHub with a baseline and a board config, as the parallel checks read it."""
+        repo = self.repo(f"repo{i}", origin=f"https://github.com/owner/repo{i}.git")
+        (repo / "QUALITY_BASELINE.md").write_text("")
+        (repo / "docs").mkdir()
+        (repo / "docs" / "backlog-config.json").write_text(
+            json.dumps({"repoOwner": "owner", "repoName": f"repo{i}", "projectOwner": "owner", "projectNumber": i})
+        )
+        return repo
+
+    @contextmanager
+    def standards(self, **patches):
+        """_check_standards with GitHub, the machine and the repos faked. A keyword in `patches` gives the mock.patch kwargs of
+        that fake, and None leaves it real. The with-block yields each started mock by name."""
+        fakes = {
+            "install_linked": (health_standards, dict(return_value=True)),
+            "file_gaps": (health_standards, dict(return_value=[])),
+            "_github_gaps": (health_standards, dict(return_value=[])),
+            "stopped_hook": (health_standards, dict(return_value=None)),
+            "repos_under_root": (repo_state, dict(return_value=[repo for _, repo in self.repos])),
+            "origin": (repo_state, dict(return_value=None)),
+            "blocked_until": (gh_budget, dict(return_value=0.0)),
+            "hook_variant": (repo_gates, dict(return_value=(False, "", False))),
+            "note_limit": (gh_budget, {}),
+            "read_fields_from_gh": (backlog_setup.kanban, dict(return_value={})),
+            "check_baseline": (backlog_setup.kanban, dict(return_value=[])),
+        }
+        with ExitStack() as stack:
+            started = {}
+            for name, (owner, kwargs) in fakes.items():
+                override = patches.get(name, kwargs)
+                if override is not None:
+                    started[name] = stack.enter_context(mock.patch.object(owner, name, **override))
+            yield started
 
     def test_parallel_reads_overlap_between_repos(self):
         """Reads for different repos start in parallel: each read waits at a barrier for every other repo, so a serial run breaks it."""
@@ -968,14 +988,7 @@ class ParallelStandardsChecks(HealthBase):
                 broken.append(True)
             return []
 
-        with mock.patch.object(health_standards, "install_linked", return_value=True), \
-                mock.patch.object(health_standards, "file_gaps", side_effect=meet_other), \
-                mock.patch.object(health_standards, "_github_gaps", return_value=[]), \
-                mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
-                mock.patch.object(repo_state, "origin", return_value=None), \
-                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
-                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
-                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)):
+        with self.standards(file_gaps=dict(side_effect=meet_other)):
             looked(lambda: health_standards._check_standards(self.oc, {}))
         self.assertEqual([], broken, "Reads should overlap, not run serially")
 
@@ -987,14 +1000,7 @@ class ParallelStandardsChecks(HealthBase):
         def file_gaps_by_repo(repo, oc_root):
             return [repo_map.get(repo, [])]
 
-        with mock.patch.object(health_standards, "install_linked", return_value=True), \
-                mock.patch.object(health_standards, "file_gaps", side_effect=file_gaps_by_repo), \
-                mock.patch.object(health_standards, "_github_gaps", return_value=[]), \
-                mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
-                mock.patch.object(repo_state, "origin", return_value=None), \
-                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
-                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
-                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)):
+        with self.standards(file_gaps=dict(side_effect=file_gaps_by_repo)):
             _, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         # Check that repo order is preserved in output
         repo0_pos = text.find("repo0")
@@ -1005,46 +1011,27 @@ class ParallelStandardsChecks(HealthBase):
 
     def test_a_github_read_failure_stops_later_reads_from_starting(self):
         """When a GitHub read fails for one repo, later repos don't start their GitHub reads."""
-        import time
-        read_times = []
-        read_lock = threading.Lock()
+        read_lock, reads = threading.Lock(), 0
 
         def counting_read(config):
+            nonlocal reads
             with read_lock:
-                read_times.append(time.time())
-                count = len(read_times)
+                reads += 1
+                count = reads
             # Fail on the second read
             if count == 2:
                 raise subprocess.CalledProcessError(1, "gh api failed: rate limit exceeded")
             return None
 
-        # Create 10 repos to test that later ones don't start after failure
-        repos = []
-        for i in range(10):
-            repo = self.root / f"repo{i}"
-            scratch_repo(repo)
-            (repo / "QUALITY_BASELINE.md").write_text("")
-            git(repo, "remote", "set-url", "origin", f"https://github.com/owner/repo{i}.git", check=False)
-            (repo / "docs").mkdir(exist_ok=True)
-            (repo / "docs" / "backlog-config.json").write_text(
-                json.dumps({"repoOwner": "owner", "repoName": f"repo{i}", "projectOwner": "owner", "projectNumber": i})
-            )
-            repos.append(repo)
-
-        with mock.patch.object(health_standards, "install_linked", return_value=True), \
-                mock.patch.object(health_standards, "file_gaps", return_value=[]), \
-                mock.patch.object(repo_state, "repos_under_root", return_value=repos), \
-                mock.patch.object(repo_state, "origin", return_value=None), \
-                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
-                mock.patch.object(gh_budget, "note_limit"), \
-                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
-                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)), \
-                mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=counting_read), \
-                mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=[]):
+        # Ten repos: setUp made three, and only the other seven are built here
+        repos = [repo for _, repo in self.repos] + [self.add_repo(i) for i in range(3, 10)]
+        # _github_gaps stays real, since its reads are what counting_read counts
+        with self.standards(repos_under_root=dict(return_value=repos), _github_gaps=None,
+                            read_fields_from_gh=dict(side_effect=counting_read)):
             _, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         # The pool starts eight repos at once; the ninth and tenth start only after one finishes, which is after the stop is set, so they read nothing
-        self.assertGreaterEqual(len(read_times), 2)
-        self.assertLess(len(read_times), len(repos))
+        self.assertGreaterEqual(reads, 2)
+        self.assertLess(reads, len(repos))
         self.assertIn("so the check is skipped", text)
 
     def test_a_rate_limit_is_recorded_even_after_another_failure(self):
@@ -1062,19 +1049,10 @@ class ParallelStandardsChecks(HealthBase):
             both_reading.set()
             raise subprocess.CalledProcessError(1, "gh api failed: API rate limit exceeded")
 
-        with mock.patch.object(health_standards, "install_linked", return_value=True), \
-                mock.patch.object(health_standards, "file_gaps", return_value=[]), \
-                mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
-                mock.patch.object(repo_state, "origin", return_value=None), \
-                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
-                mock.patch.object(gh_budget, "note_limit") as note_limit, \
-                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
-                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)), \
-                mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=read_that_fails), \
-                mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=[]):
+        with self.standards(_github_gaps=None, read_fields_from_gh=dict(side_effect=read_that_fails)) as fakes:
             looked(lambda: health_standards._check_standards(self.oc, {}))
         # Rate limit should be recorded when encountered (after the first timeout)
-        self.assertGreater(note_limit.call_count, 0)
+        self.assertGreater(fakes["note_limit"].call_count, 0)
 
 
 class SpentWorktrees(unittest.TestCase):

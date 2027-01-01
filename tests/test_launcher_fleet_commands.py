@@ -9,16 +9,10 @@ import os
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import fake_gh_path, git, load_script, scratch_repo, quiet
+from _support import FAKE_GH, fake_gh_path, git, load_script, scratch_repo, quiet
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_repo, repo_state  # noqa: E402
-
-
-FAKE_GH = """#!/bin/sh
-case " $FAKE_GH_OFFLINE " in *" $3 "*) echo "error connecting to api.github.com" >&2; exit 1;; esac
-case " $FAKE_GH_ARCHIVED " in *" $3 "*) echo '{"isArchived": true}';; *) echo '{"isArchived": false}';; esac
-"""
 
 
 class TestCommandRepos(ScratchHome):
