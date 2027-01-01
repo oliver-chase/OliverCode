@@ -90,6 +90,11 @@ def included_repos() -> list[str]:
     return [str(n) for n in load_local().get("includedRepos", []) if isinstance(n, str)]
 
 
+def excluded_repos() -> list[str]:
+    """The repo names the owner excluded with `olivercode repos`: excludedRepos in the local file."""
+    return [str(n) for n in load_local().get("excludedRepos", []) if isinstance(n, str)]
+
+
 def skills_root() -> Path | None:
     """The personal skills folder that health checks."""
     return _path(os.environ.get("OLIVERCODE_SKILLS_ROOT") or load_local().get("skillsRoot"))

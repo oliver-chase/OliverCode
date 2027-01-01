@@ -294,7 +294,8 @@ class UpdateSyncsIncludedRepos(unittest.TestCase):
             return mock.Mock(returncode=code_of(argv))
 
         with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(local_config, "setting", side_effect={"repairIncluded": True, "excludedRepos": excluded}.get), \
+                mock.patch.object(local_config, "setting", side_effect={"repairIncluded": True}.get), \
+                mock.patch.object(local_config, "excluded_repos", return_value=list(excluded)), \
                 mock.patch.object(local_config, "included_repos", return_value=list(names)), \
                 mock.patch.object(update_state.repo_state, "repos_under_root", return_value=[Path(f"/fleet/{n}") for n in names]), \
                 mock.patch.object(update_state.repo_gates, "hook_variant", return_value=(False, "", False)), \

@@ -129,7 +129,7 @@ def _included_to_sync(oc_root: Path) -> list[Path]:
         return []
     templates = repo_gates.hook_templates(oc_root)
     return [p for p in repo_state.repos_under_root(placement.config().root, oc_root)
-            if p.name in local_config.included_repos() and p.name not in local_config.setting("excludedRepos")
+            if p.name in local_config.included_repos() and p.name not in local_config.excluded_repos()
             and (repo_gates.hooks_differ(p, templates, repo_gates.hook_variant(p)[0]) or repo_gates.runner_state(oc_root, p) == "older")]
 
 

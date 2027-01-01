@@ -325,6 +325,10 @@ class ForkGuard(unittest.TestCase):
     def test_the_example_is_refused_as_a_live_config(self):
         example = Path(__file__).resolve().parents[3] / "shared" / "backlog-config.example.json"
         self.assertIn("closeGateFromIssue", json.loads(example.read_text(encoding="utf-8")))  # a key the close gate reads
+        base = json.loads((example.parent / "kanban-baseline.json").read_text(encoding="utf-8"))
+        shipped = {k: list(v["options"]) for k, v in json.loads(example.read_text(encoding="utf-8"))["fields"].items()}
+        self.assertEqual({"status": base["lanes"], **{k.replace(" ", "").lower(): v for k, v in base["fields"].items()}},
+                         {k.lower(): v for k, v in shipped.items()})  # the example lists the baseline's lanes and options
         with self.assertRaises(SystemExit) as raised:
             bh.load_config(example)
         self.assertIn("placeholder", str(raised.exception))

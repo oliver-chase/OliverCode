@@ -32,7 +32,7 @@ def command_repos(oc_root: Path) -> int:
     """`olivercode repos`: choose, once, which repos under repoRoot this machine governs, saved in olivercode.local.json as includedRepos, excludedRepos and repairIncluded (#3315).
     A repo GitHub reports archived is excluded with no question, and one whose archived state cannot be read right now is left out of both lists and asked about on the next run, never guessed at."""
     cfg = repo_state.config()
-    included, excluded = set(local_config.included_repos()), set(local_config.load_local().get("excludedRepos", []))
+    included, excluded = set(local_config.included_repos()), set(local_config.excluded_repos())
     print(f"OliverCode repos chooses which repos under {cfg.root} this machine governs.")
     print("=" * 40)
 
