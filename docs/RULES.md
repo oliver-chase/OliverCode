@@ -82,7 +82,7 @@ After the rewrite:
 
 ## Project structure
 
-These rules apply to every repo under `<fleet-root>/*` (`docs/CONTRACT.md`). Every repo has `README.md`, `CLAUDE.md` (the only agent-rules file), `docs/repo-structure-contract.md`. A repo that has adopted the backlog also has a `docs/backlog-config.json` that names its one GitHub Project, which `skills/backlog/SKILL.md` governs. Every commit message carries a story reference such as `(#53)`.
+These rules apply to every repo under `<fleet-root>/*` (`docs/CONTRACT.md`). Every repo has `README.md`, `CLAUDE.md` (the only agent-rules file), `docs/repo-structure-contract.md`. OliverCode is the one exception: it has no `docs/repo-structure-contract.md`, because `olivercode bootstrap` stamps that file into adopted repos from `shared/project-bootstrap-manifest.json`, and OliverCode keeps its templates under `core/templates/` with no root copy. Its structure is `docs/SYSTEM-MAP.md`. A repo that has adopted the backlog also has a `docs/backlog-config.json` that names its one GitHub Project, which `skills/backlog/SKILL.md` governs. Every commit message carries a story reference such as `(#53)`.
 
 Managed files stay byte-identical across repos where `shared/project-bootstrap-manifest.json` marks them strict. A change is made first in OliverCode and then synced.
 

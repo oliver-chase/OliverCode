@@ -52,10 +52,10 @@ COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
     ("Check and maintain your setup", "health · maintain · limits · place · clean · repos · policy · never-ship"),
     ("Build and deliver work",
-     "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
+     "drain · stop · resume · where · watch · land · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "owner · found · report"),
-    ("Releases and documentation", "commit-check · guide"),
+    ("Releases and documentation", "commit-check · promote · guide"),
 )
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
 SETTING_LINES = {
