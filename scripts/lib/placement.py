@@ -223,8 +223,7 @@ def remove_checkout(path: Path) -> str:
     Its tracked and untracked changes are saved as one patch under ~/.olivercode/rescued, in git's bytes so `git apply` restores them exactly, and it is removed only once the patch is written."""
     if runs_olivercode(path):
         return f"KEEP   {path} (OliverCode runs from it)"
-    common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
-    if common.returncode or _holds_local_files(path):
+    if main_checkout(path, own=True) is None or _holds_local_files(path):
         return f"KEEP   {path} (it holds an ignored env, secrets or local file, or git cannot read it)"
     added = gitfiles.run(path, "add", "-A", "-N", timeout=60)  # a new file's presence only, so the diff below carries its content too
     diff = gitfiles.run(path, "diff", "HEAD", "--binary", "--no-textconv", "--no-ext-diff", timeout=60, text=False)
@@ -241,7 +240,7 @@ def remove_checkout(path: Path) -> str:
             patch.write_bytes(diff.stdout)
         except OSError:
             return unsaved
-    owner = (path / common.stdout.strip()).resolve().parent
+    owner = main_checkout(path, own=True)
     gone = gitfiles.run(owner, "worktree", "remove", "--force", str(path), timeout=30)  # its changes are saved above, so force past them
     return f"REMOVE {path}" if gone.returncode == 0 else f"FAILED {path}: {gone.stderr.strip()[:80]}"
 
@@ -323,7 +322,7 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
         dirty = uncommitted(repo)
         default = _default_ref(repo)  # the engineBranch for an OliverCode checkout, else origin's HEAD
         merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
-        common = gitfiles.run(repo, "rev-parse", "--git-common-dir", timeout=30)
+        main = main_checkout(repo, own=True)
         branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
         story = STORY_BRANCH.fullmatch(branch.stdout.strip())
         merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
@@ -332,9 +331,9 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
             fork = gitfiles.run(repo, "merge-base", "HEAD", default, timeout=30).stdout.strip()
             touched = gitfiles.run(repo, "diff", "--name-only", fork, "HEAD", timeout=30).stdout.split() if fork else []
             merged = bool(touched) and gitfiles.run(repo, "diff", "--quiet", default, "HEAD", "--", *touched, timeout=30).returncode == 0
-        if dirty is None or common.returncode or branch.returncode:
+        if dirty is None or main is None or branch.returncode:
             continue  # an unread status or branch looks clean and unclaimed, so `clean` would remove the worktree
-        found.append(Worktree(repo, branch.stdout.strip(), dirty, merged, Path(common.stdout.strip()).resolve().parent))
+        found.append(Worktree(repo, branch.stdout.strip(), dirty, merged, main))
     return found
 
 

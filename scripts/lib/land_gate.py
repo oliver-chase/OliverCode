@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import gitfiles, local_config, owner_queue, policy, repo_gates, standard
+from lib import gitfiles, local_config, owner_queue, policy, repo_gates, repo_state, standard
 from lib.limits import TEST_FILE
 
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -388,8 +388,7 @@ def weakening(wt: Path, since: str, story: int = 0) -> str:
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     added = frozenset(path for status, path in changed if status == "A" and TEST_FILE.search(path))
     allowed = policy.tests_allow(policy.load(wt))
-    common = gitfiles.run(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
-    repo = (Path(common).parent if common else wt).name  # the name a story's owner line carries as its repo
+    repo = (repo_state.main_checkout(wt, own=True) or wt).name  # the name a story's owner line carries as its repo
     found = unguarded + weakened(rows, followed, guarded, added, allowed, owner_queue.skip_allowed(story, repo), _shipped_hooks(wt, rows))
     if found:
         return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}."

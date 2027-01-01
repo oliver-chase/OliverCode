@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -359,6 +360,15 @@ def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "
 def gh_api(args, lane: str = ""):
     """One `gh api` call through gh_budget.run. A write is recorded in `lane`, else the environment's, and never refused."""
     return gh_budget.run(["api", *args], lane)
+
+
+def gh_text(*args: str) -> str | None:
+    """The output of one `gh api` REST call, which spends no GraphQL points; None when it fails or cannot run. A write is recorded, never refused."""
+    try:
+        done = gh_api(list(args))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def epic_state(slug: str, epic: int, gh=gh_api) -> str:

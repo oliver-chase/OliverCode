@@ -32,6 +32,11 @@ MAX_DEPTH = 3
 WORKTREES = "_worktrees.noindex"
 
 
+def story_worktree(repo: str = "[^/]+") -> re.Pattern:
+    """The pattern of a story worktree's folder, `/_worktrees(.noindex)/REPO-N`, in a path or command line; group 1 is N, and REPO is regex text. The layout is written only here."""
+    return re.compile(rf"/{re.escape(WORKTREES.removesuffix('.noindex'))}(?:\.noindex)?/{repo}-(\d+)(?![^/\s])")
+
+
 def _gh(args: list[str]) -> tuple[int, str]:
     done = gh_budget.run(args, timeout=3)
     return done.returncode, done.stdout
@@ -231,10 +236,10 @@ def config() -> Config:
                   work=_p(local["workRoot"]) if local.get("workRoot") else None)
 
 
-def main_checkout(path: Path) -> Path | None:
-    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout or is not in a git repo (#1575)."""
+def main_checkout(path: Path, own: bool = False) -> Path | None:
+    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout (unless `own`) or is not in a git repo (#1575)."""
     common = gitfiles.run(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=30)
     if common.returncode or not common.stdout.strip():
         return None
     main = Path(common.stdout.strip()).resolve().parent
-    return None if main == path.resolve() or not main.is_dir() else main
+    return None if (main == path.resolve() and not own) or not main.is_dir() else main

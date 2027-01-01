@@ -27,17 +27,16 @@ def other_code(paths) -> bool:
     return any(not p.endswith((".py", ".sh", ".md")) for p in paths if p)
 
 
-def changed_other_code(wt: Path, base: str) -> bool:
-    """Whether the story's diff from `base` holds a file the short run cannot judge."""
-    return other_code(gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0"))
+def diff_paths(wt: Path, base: str) -> list[str]:
+    """The files a diff from `base` to HEAD changes."""
+    return [p for p in gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0") if p]
 
 
-def validate_tests(wt: Path, base: str) -> list[str]:
-    """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
+def validate_tests(wt: Path, changed: list[str]) -> list[str]:
+    """The test files validation runs alone for a story: the tests/test_*.py files among `changed`, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
     if agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
         return []
-    changed = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0")[:-1]
     names = {Path(p).stem for p in changed if p.endswith(".py")}
     found = []
     for test in sorted(Path(wt, "tests").glob("test_*.py")):
@@ -199,19 +198,10 @@ def story_slug(wt: Path) -> str:
         return ""
 
 
-def gh(*args: str) -> str | None:
-    """The output of one `gh api` REST call, which spends no GraphQL points. None when it fails. A write is recorded, never refused."""
-    try:
-        done = board_api.gh_api(list(args))
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
 def story_body(wt: Path, story: str) -> str | None:
     """The story's body, or None when it cannot be read."""
     slug = story_slug(wt)
-    return gh(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
+    return board_api.gh_text(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
 
 
 ASSET = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}  # a binary font or raster image needs no Creates line; an svg is text and does

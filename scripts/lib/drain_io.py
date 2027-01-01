@@ -721,7 +721,8 @@ class Io:
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, land_steps.MERGE_NOTE.format(base=base, n=n)])
-            short = [] if land_steps.changed_other_code(cwd, base) else land_steps.validate_tests(cwd, base)  # page code needs the whole validation
+            changed = land_steps.diff_paths(cwd, base)
+            short = [] if land_steps.other_code(changed) else land_steps.validate_tests(cwd, changed)  # page code needs the whole validation
             code, tail = validate_twice(cwd, n, short)  # the landing runs the full suite once
             if code:
                 self.blame(tail, n)

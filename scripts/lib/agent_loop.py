@@ -188,8 +188,8 @@ def low_cause() -> str:
 def _listed() -> list[tuple[int, str, float, str, bool]]:
     """(pid, name, CPU percent, story number or "", whether it is OliverCode's own) for each process, busiest first, or [] when ps fails.
     Own means it descends from this run or names a story worktree in its command or environment; the story is the nearest one its parents name."""
-    from lib import placement
-    worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-(\d+)(?![^/\s])")
+    from lib import placement, repo_state
+    worktree = repo_state.story_worktree(re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name))
     listed = process_table.listing("-Ao", "pid=,ppid=,pcpu=,comm=").splitlines()
     shown = process_table.listing("-E", "-ww", "-Ao", "pid=,command=").splitlines()
     rows = [r for r in (line.split(None, 3) for line in listed) if len(r) == 4]

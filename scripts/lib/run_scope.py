@@ -18,13 +18,13 @@ from pathlib import Path
 from time import monotonic, sleep, time as wall  # bound here, so a test that fakes the landing's clock does not feed this one
 
 from lib import failure_log, process_table, run_lock
+from lib.repo_state import story_worktree
 from lib.cli import MIN_PYTHON, python_version
 
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
 RUN_PREFIX = "oc-run-"
 VARS = ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR")  # the last holds Claude Code's own temp files, scratchpads included (#1638)
 RECORD = ".run-scope.json"  # the story worktree and start time `_record_worktree` writes into a run folder
-STORY_WORKTREE = re.compile(r"(.*?/_worktrees(?:\.noindex)?/[^/]+-\d+)(?=/|$)")  # the folder of a story worktree, from a path inside it
 GRACE = 3.0  # seconds a process gets to end after each signal
 DRAIN = 30  # seconds `run` waits past its limit for output that a process it could not find still holds open
 TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode health` warns (#1617)
@@ -94,10 +94,11 @@ def _commands() -> dict[int, str]:
 def _record_worktree(folder: str, cwd: str | None) -> None:
     """Write into a run folder the story worktree its run works in, from `cwd` else the current folder, and the run's start time, which `_detached_servers` reads
     at the run's end. A run outside a story worktree writes nothing."""
-    found = STORY_WORKTREE.match(os.path.realpath(cwd or os.getcwd()))
+    here = os.path.realpath(cwd or os.getcwd())
+    found = story_worktree().search(here)
     if found:
         with contextlib.suppress(OSError):
-            Path(folder, RECORD).write_text(json.dumps({"worktree": found.group(1), "started": wall()}))
+            Path(folder, RECORD).write_text(json.dumps({"worktree": here[:found.end()], "started": wall()}))
 
 
 def _recorded(folder: str) -> tuple[str, float] | None:

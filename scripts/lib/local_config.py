@@ -285,9 +285,9 @@ def backlog_config(repo: Path) -> dict:
 
 def main_checkout_config(cwd) -> Path | None:
     """The docs/backlog-config.json of the main checkout of CWD's repo, None when it has none. A repo that keeps the file out of git has it only there."""
-    common = gitfiles.run(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    found = Path(common.stdout.strip()).parent / BACKLOG_CONFIG if common.returncode == 0 else None
-    return found if found and found.is_file() else None
+    from lib import repo_state  # local: repo_state imports this module
+    main = repo_state.main_checkout(Path(cwd), own=True)
+    return main / BACKLOG_CONFIG if main and (main / BACKLOG_CONFIG).is_file() else None
 
 
 FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the install and hook sync it starts

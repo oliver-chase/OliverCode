@@ -45,7 +45,8 @@ def home() -> Path:
 
 
 def timings_file(root: Path = ROOT) -> Path:
-    """One file for each repository: every worktree of a repo shares it, and two repos never do."""
+    """One file for each repository: every worktree of a repo shares it, and two repos never do.
+    shortcut: it reads the git common dir itself and not through repo_state.main_checkout, since this file ships alone to other repos; upgrade if it stops shipping alone."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_COMMON_DIR")}  # a git hook sets these for its own repo
     done = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True,
                           text=True, env=env)

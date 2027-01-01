@@ -507,6 +507,15 @@ def _backlog_repos(cfg: placement.Config):
             yield repo, board, slug
 
 
+def _each_backlog_repo(cfg: placement.Config, what: str):
+    """(repo, board, slug) for each repo `_backlog_repos` reads; one whose config cannot be read prints its fail-open line for `what` and is skipped."""
+    for repo, board, slug in _backlog_repos(cfg):
+        if slug is None:
+            print(f"maintain: the {what} for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
+            continue
+        yield repo, board, slug
+
+
 def swept_repos(cfg: placement.Config) -> set[Path]:
     """The main checkout of each repo whose closed stories `placement.sweep` clears."""
     return {placement.main_checkout(r) or r.resolve() for r, _, s in _backlog_repos(cfg) if s}
@@ -628,10 +637,7 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     if not fix:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
-    for repo, board, slug in _backlog_repos(cfg):
-        if slug is None:
-            print(f"maintain: the epic check for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
-            continue
+    for repo, board, _ in _each_backlog_repo(cfg, "epic check"):
         try:
             complete_story.close_epics(board, repo)
         except Exception as exc:  # noqa: BLE001 -- one repo's epic check never stops the daily repair
@@ -646,10 +652,7 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
     from lib import owner_queue
-    for repo, board, slug in _backlog_repos(cfg):
-        if slug is None:
-            print(f"maintain: the measure readback for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
-            continue
+    for repo, board, slug in _each_backlog_repo(cfg, "measure readback"):
         try:
             due = complete_story.readback_due(slug, board_api.gh_api, board.get("measureCommands", ()))
         except Exception as exc:  # noqa: BLE001 -- one repo's readback never stops the daily repair

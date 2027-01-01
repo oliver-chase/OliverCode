@@ -26,7 +26,7 @@ def own_people(row):
 
 
 def gh(args: list[str]):
-    """Run `gh` through gh_budget.run, refused first while the shared GitHub hold is on for what the call spends (#1603), and waiting out a full minute."""
+    """Unlike board_api.gh_text, which records a write and never refuses it: run `gh` through gh_budget.run, refused first while the shared GitHub hold is on for what the call spends (#1603), and waiting out a full minute."""
     return gh_budget.run(args, refuse=True, wait=True)
 
 

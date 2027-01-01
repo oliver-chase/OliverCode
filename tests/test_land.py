@@ -19,7 +19,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, model, owner_queue  # noqa: E402
+from lib import agent_loop, cmd_land, drain_io, intake, model, owner_queue  # noqa: E402
 from lib import land_gate, land_steps, placement, repo_gates, run_scope, standard  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
@@ -511,7 +511,7 @@ class TestLandChatTelemetry(Base):
         self.assertFalse([r for r in rows if "slug" in r])  # the origin here is a local folder, not GitHub
 
     def test_a_run_log_that_cannot_be_read_writes_no_token_row_and_still_logs_the_landing(self):
-        with mock.patch.object(cmd_status, "kept_rows", side_effect=OSError("no")):
+        with mock.patch.object(cmd_land, "kept_rows", side_effect=OSError("no")):
             _, said = quiet(cmd_land.log_chat_build, self.wt, "9", "sess", "S", time.time() - 60)
         self.assertEqual(["claimed", "landed"], [r.get("stage") for r in self.rows()])
         self.assertIn("No token row was written for story #9", said)
@@ -556,7 +556,7 @@ class TestLandChatTelemetry(Base):
                 self.assertEqual(expected, tuple(self.counted(story) for story, _, _ in landings))
 
     def test_two_landings_that_finish_together_count_no_message_twice(self):
-        read, barrier = cmd_status.kept_rows, threading.Barrier(2, timeout=5)
+        read, barrier = cmd_land.kept_rows, threading.Barrier(2, timeout=5)
 
         def slow():
             found = read()
@@ -566,7 +566,7 @@ class TestLandChatTelemetry(Base):
                 pass
             return found
 
-        with mock.patch.object(cmd_status, "kept_rows", slow):
+        with mock.patch.object(cmd_land, "kept_rows", slow):
             both = [threading.Thread(target=cmd_land.log_chat_build, args=(self.wt, n, "sess", "S", time.time() - 60)) for n in ("1", "2")]
             with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
                 for thread in both:
@@ -759,15 +759,17 @@ class TestTouchedTests(unittest.TestCase):
         git(repo, "add", "."); git(repo, "commit", "-q", "-m", "one")
         (repo / "scripts/lib/alpha.py").write_text("x = 2\n")
         git(repo, "commit", "-qam", "two")
-        self.assertEqual(["tests/test_a.py"], land_steps.validate_tests(repo, "HEAD~1"))
-        self.assertEqual([], land_steps.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
-        self.assertFalse(land_steps.changed_other_code(repo, "HEAD~1"), "python alone keeps the short run")
+        def short(base):
+            return land_steps.validate_tests(repo, land_steps.diff_paths(repo, base))
+        self.assertEqual(["tests/test_a.py"], short("HEAD~1"))
+        self.assertEqual([], short("HEAD"), "a diff that touches no test falls back to the full validation")
+        self.assertFalse(land_steps.other_code(land_steps.diff_paths(repo, "HEAD~1")), "python alone keeps the short run")
         (repo / "scripts/lib/alpha.py").write_text("x = 3\n")
         (repo / "page.js").write_text("a\n")
         git(repo, "add", "."); git(repo, "commit", "-qm", "three")
-        self.assertTrue(land_steps.changed_other_code(repo, "HEAD~1"), "a diff with page code runs the whole validation")
+        self.assertTrue(land_steps.other_code(land_steps.diff_paths(repo, "HEAD~1")), "a diff with page code runs the whole validation")
         (repo / "scripts/validate.sh").unlink()
-        self.assertEqual([], land_steps.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
+        self.assertEqual([], short("HEAD~1"), "a repo with another validation command runs it in full")
 
 
 class TestWorktreeAddOutsideARepo(unittest.TestCase):
@@ -1378,7 +1380,7 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         self.body = "Files area: a.txt\nCreates: b.txt"  # b.txt is outside it, so the landing has a comment to post
         slug = "/".join(land_steps.backlog_setup.origin_owner_name(self.main)).lower()
         self.read = f"repos/{slug}"
-        p = mock.patch.object(land_steps, "gh"); self.sent = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(cmd_land.board_api, "gh_text"); self.sent = p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land, "_failed_checks", return_value=[]); p.start(); self.addCleanup(p.stop)  # these count the calls that comment
 
     def land_with(self, push):
@@ -1430,7 +1432,7 @@ class TestLandingWritesAreCounted(Base):
         REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())  # a comment and a label each record one write
         self.assertEqual(["gh", "api", "repos/o/r/issues/9/comments", "-f", "body=Landed."], self.sent.call_args.args[0])
         self.assertEqual(1, len(recorded_writes(self.home)))
-        land_steps.gh("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
+        cmd_land.board_api.gh_text("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
         self.assertEqual(2, len(recorded_writes(self.home)))
 
     def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
