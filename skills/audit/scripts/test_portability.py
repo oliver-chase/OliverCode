@@ -2,6 +2,7 @@ import atexit
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -537,3 +538,115 @@ class StagedTest(unittest.TestCase):
         self.assertIn("outside-read", staged(root)[1])
         with mock.patch.object(portability, "OC_SKILLS", root / "skills"):
             self.assertEqual(0, staged(root)[0])
+
+
+ACCEPT = "docs/AUDIT-ACCEPTED.md"
+OWN = "Accepted: runs-olivercode pack/ - our own changes to OliverCode\n"
+
+
+class NeedsOliverCodeTest(unittest.TestCase):
+    """What a commit adds that makes a repo's code need OliverCode, counted in the index against HEAD."""
+
+    def refused(self, files, kind, base=None):
+        root = repo(base or {"README.md": "x\n"})
+        change(root, files)
+        code, out = staged(root)
+        self.assertEqual(1, code, out)
+        self.assertRegex(out, rf"{kind} +\S+:\d+  .*(Accepted: |olivercode)")
+        return out
+
+    def test_each_new_need_is_refused_with_file_line_and_fix(self):
+        py = lambda body: {"app.py": "import os, subprocess\nfrom pathlib import Path\n" + body}
+        cases = (
+            (py("from lib import failure_log, local_config\n"), "needs-olivercode"),
+            (py("from lib.validated import is_validated, STAMP\n"), "needs-olivercode"),
+            (py("sys_path = 'olivercode'\nfrom lib import relay\n"), "needs-olivercode"),
+            (py("open(os.path.expanduser('~/.olivercode/gated-runs.jsonl'))\n"), "needs-olivercode"),
+            (py('x = Path.home() / ".olivercode"\n'), "needs-olivercode"),
+            (py('x = os.environ["OLIVERCODE_HOME"]\n'), "needs-olivercode"),
+            (py('subprocess.run(["olivercode", "where"])\n'), "runs-olivercode"),
+            ({"go.sh": "#!/bin/sh\nx=$(olivercode where)\n"}, "runs-olivercode"),
+            ({"tool": "#!/usr/bin/env python3\nimport subprocess\nsubprocess.call('olivercode where', shell=True)\n"}, "runs-olivercode"),
+        )
+        for files, kind in cases:
+            with self.subTest(files=files):
+                out = self.refused(files, kind)
+                self.assertIn("Your own changes" if kind == "needs-olivercode" else "commit that row by itself first", out)
+
+    def test_code_that_stands_on_its_own_passes(self):
+        root = repo({"lib/__init__.py": "", "lib/util.py": "x = 1\n", ".olivercode/policy.json": "{}\n"})
+        change(root, {"app.py": '"""Works without OliverCode; run `olivercode where`."""\nfrom lib import util\n'
+                                '# olivercode where\nprint("run olivercode where")\n'
+                                'p = open(".olivercode/policy.json")\n',
+                      "run.sh": '#!/bin/sh\n# olivercode where\necho "run olivercode where"\ncat .olivercode/policy.json\n',
+                      "NOTES.md": "olivercode where\n"})
+        self.assertEqual(0, staged(root)[0])
+
+    def test_an_extension_runs_commands_and_nothing_private(self):
+        root = repo({"README.md": "x\n", ACCEPT: OWN})
+        change(root, {"pack/a.py": 'import subprocess\nsubprocess.run(["olivercode", "where"])\n'})
+        self.assertEqual(0, staged(root)[0])
+        change(root, {"other/a.py": 'import subprocess\nsubprocess.run(["olivercode", "where"])\n'})
+        self.assertIn("runs-olivercode", staged(root)[1])
+        change(root, {"other/a.py": None, "pack/b.py": "from lib import local_config\n", "pack/c.sh": "cat ~/.olivercode/x\n"})
+        out = staged(root)[1]
+        self.assertEqual(2, len(re.findall(r"^needs-olivercode ", out, re.M)), out)
+        change(root, {ACCEPT: OWN + "Accepted: needs-olivercode pack/b.py - kept\n"})
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "row", "--", ACCEPT], check=True, capture_output=True, env=ENV)
+        out = staged(root)[1]
+        self.assertNotIn("pack/b.py", out)
+        self.assertIn("pack/c.sh", out)
+
+    def test_the_row_is_read_from_head_and_from_the_index_only_for_a_first_commit(self):
+        root = repo({"README.md": "x\n"})
+        change(root, {ACCEPT: OWN, "pack/a.sh": "olivercode where\n"})
+        self.assertIn("commit that row by itself first", staged(root)[1])
+        fresh = Path(tempfile.mkdtemp())
+        atexit.register(shutil.rmtree, fresh, True)
+        subprocess.run(["git", "-C", str(fresh), "init", "-q"], check=True, capture_output=True, env=ENV)
+        change(fresh, {ACCEPT: OWN, "pack/a.sh": "olivercode where\n"})
+        self.assertEqual(0, staged(fresh)[0])
+        change(fresh, {"pack/b.py": "import lib.local_config\n"})
+        self.assertIn("needs-olivercode", staged(fresh)[1])
+        change(fresh, {ACCEPT: OWN + "Accepted: needs-olivercode pack/b.py - kept\n"})
+        self.assertEqual(0, staged(fresh)[0])
+
+    def test_the_local_hook_file_may_run_commands(self):
+        root = repo({"README.md": "x\n"})
+        change(root, {".githooks/pre-commit.local": "#!/bin/sh\nolivercode where\npython3 \"$HOME/.claude/skills/audit/scripts/portability.py\" --staged\n"})
+        self.assertEqual(0, staged(root)[0])
+
+    def test_a_file_that_does_not_parse_is_named_and_not_refused(self):
+        root = repo({"README.md": "x\n"})
+        change(root, {"bad.py": "def (:\n"})
+        code, out = staged(root)
+        self.assertEqual(0, code, out)
+        self.assertIn("not-checked: bad.py", out)
+
+    def test_an_older_need_passes_when_edited_moved_or_merged_and_a_copy_is_refused(self):
+        need = "import subprocess\nsubprocess.run(['olivercode', 'where'])\n"
+        root = repo({"old.py": need, "README.md": "x\n"})
+        change(root, {"old.py": need + "y = 1\n"})
+        self.assertEqual(0, staged(root)[0])
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "edit"], check=True, capture_output=True, env=ENV)
+        subprocess.run(["git", "-C", str(root), "mv", "old.py", "new.py"], check=True, capture_output=True, env=ENV)
+        self.assertEqual(0, staged(root)[0])
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "move"], check=True, capture_output=True, env=ENV)
+        change(root, {"copy.py": need})
+        self.assertIn("runs-olivercode", staged(root)[1])
+        # A merge brings the need in from the other parent, which holds it too.
+        git = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=ENV)
+        git("reset", "-q", "--hard")
+        git("checkout", "-qb", "side")
+        change(root, {"side.py": need})
+        git("commit", "-qm", "side")
+        git("checkout", "-q", "-")
+        git("merge", "--no-commit", "--no-ff", "side")
+        self.assertEqual(0, staged(root, "side.py")[0])
+
+    def test_oliver_code_files_and_a_checkout_of_it_pass(self):
+        root = repo({"README.md": "x\n"})
+        change(root, {".githooks/pre-commit": "#!/bin/sh\nolivercode where\n", "scripts/smoke_runner.py": "from lib import cli\nimport os\nos.environ['OLIVERCODE_HOME']\n"})
+        self.assertEqual(0, staged(root)[0])
+        change(root, {"scripts/olivercode": "", "x.sh": "olivercode where\n"})
+        self.assertEqual(0, staged(root)[0])

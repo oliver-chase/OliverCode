@@ -4,7 +4,8 @@
 Usage:
     portability.py [repo]            # the repo rows, then the skill rows of each skill in it; exit 1 when any
     portability.py --skills [path]   # the skill rows alone, for a skill folder or any folder that holds skills
-    portability.py --staged [repo]   # the skill rows of each skill that holds a path named on standard input, as the index holds it
+    portability.py --staged [repo]   # the skill rows of each skill that holds a path named on standard input, as the index holds it,
+                                     # and the needs-olivercode and runs-olivercode rows of the code the commit adds
     portability.py --help            # prints this text
 Exit codes: 0 for no blockers, 1 when any blocker is found, 2 when --skills finds no SKILL.md.
 Each blocker prints as one `kind  where  detail` row. A repo row that docs/AUDIT-ACCEPTED.md accepts prints and is not counted. The repo scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
@@ -30,6 +31,13 @@ git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folder
     org-name         a company name its org or brand config holds (company_name, company.name,
                      company.aliases) or the owner's settings list; --staged flags only added lines
     note             no company name is known, so the org-name check had nothing to look for
+Code kinds, in script files and files with a shebang, comments and docstrings left out (--staged only; a commit is refused when
+it adds more of a need than HEAD holds in the files it changes; an OliverCode checkout and the files OliverCode manages are skipped):
+    needs-olivercode a `lib` import the repo does not track and OliverCode has, or in a file that names OliverCode; `~/.olivercode`;
+                     an `OLIVERCODE_` variable. `Accepted: needs-olivercode FILE - reason` keeps one file
+    runs-olivercode  a run of the `olivercode` command. `Accepted: runs-olivercode PATH - reason` marks an extension, a PATH that
+                     ends in / covers its folder; .githooks/pre-commit.local is always allowed
+Both rows are read from HEAD, or from the index when the repo has no commit. A file that does not parse prints `not-checked:`.
 `metadata:` with `portable: "false"` in a SKILL.md's frontmatter opts that skill out of the skill rows. An `Accepted: <kind>
 <file> - <reason>` row in docs/AUDIT-ACCEPTED.md of the repo that holds the skill, the file path from that repo's root,
 drops a skill row.
@@ -39,6 +47,7 @@ The first line is `sharing:` with the recorded choice, or the line to add; under
 shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -m unittest test_portability
 """
 
+import ast
 import collections
 import json
 import os
@@ -67,6 +76,7 @@ GENERIC = {"claude", "anthropic", "github", "noreply", "bot", "root", "user", "u
 QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
 
 # Skill rules.
+OC_ROOT = Path(__file__).resolve().parents[3]
 OC_SKILLS = Path(__file__).resolve().parents[2]   # OliverCode's own skills/ folder, whose skills may read $OC/
 SKIP_DIRS = {"tests", "fixtures", "node_modules", ".venv", "__pycache__"}
 LOCAL_ENV = {".env", ".env.local"}
@@ -425,6 +435,118 @@ def staged_scan(repo, paths):
     return rows, opted
 
 
+NEEDS = "needs-olivercode"
+RUNS = "runs-olivercode"
+RUN_CALLS = {"run", "Popen", "call", "check_call", "check_output", "system", "popen", "getoutput", "getstatusoutput"}
+PRIVATE = re.compile(r"(?:~|\$\{?HOME\}?)/\.olivercode|\bOLIVERCODE_[A-Z0-9_]+")
+SHELL_RUN = re.compile(r"(?:^|[;&|(`]|\$\(|\b(?:then|do|else|if|exec))\s*olivercode\b")
+LOCAL_HOOK = ".githooks/pre-commit.local"
+FIX = {NEEDS: "needs OliverCode ({}). Product code keeps its own copy of what it needs; an extension of OliverCode uses the places "
+              "docs/REFERENCE.md lists under Your own changes, or runs an `olivercode` command. One file the owner keeps gets "
+              "`Accepted: needs-olivercode FILE - reason` in docs/AUDIT-ACCEPTED.md",
+       RUNS: "runs the `olivercode` command; product code works without it. An extension of OliverCode marks its folder with "
+             "`Accepted: runs-olivercode PATH/ - reason` in docs/AUDIT-ACCEPTED.md; commit that row by itself first, then the call"}
+
+
+def python_needs(text, mine, oc_lib):
+    """[(line, kind, key)] a Python file needs, or None when it does not parse. Docstrings are blanked first."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    nodes = list(ast.walk(tree))
+    for node in nodes:
+        doc = node.body[0].value if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body and isinstance(node.body[0], ast.Expr) else None
+        if isinstance(doc, ast.Constant) and isinstance(doc.value, str):
+            doc.value = ""
+    named = "olivercode" in ast.unparse(tree).lower()
+    lines, out = text.splitlines(), []
+    for node in nodes:
+        modules = []
+        if isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] == "lib":
+            modules = [node.module.split(".")[1]] if "." in node.module else [a.name for a in node.names]
+        elif isinstance(node, ast.Import):
+            modules = [a.name.split(".")[1] for a in node.names if a.name.startswith("lib.")]
+        out += [(node.lineno, NEEDS, f"lib.{m}") for m in modules if m not in mine and m != "*" and (m in oc_lib or named)]
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            hit = PRIVATE.search(node.value)
+            if hit or (re.search(r"(?:^|/)\.olivercode\b", node.value) and re.search(r"home|expanduser", lines[node.lineno - 1], re.I)):
+                out.append((node.lineno, NEEDS, hit.group(0) if hit else "~/.olivercode"))
+        if isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            arg = node.args[0] if node.args else None
+            while isinstance(arg, ast.BinOp):
+                arg = arg.left
+            arg = arg.elts[0] if isinstance(arg, (ast.List, ast.Tuple)) and arg.elts else arg
+            first = (arg.value.split() or [""])[0] if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else ""
+            if name in RUN_CALLS and PurePosixPath(first).name == "olivercode":
+                out.append((node.lineno, RUNS, "olivercode"))
+    return out
+
+
+def needs_olivercode(rel, text, mine, oc_lib):
+    """[(line, kind, key)] of what a script needs from OliverCode, None when it is no script or does not parse. `mine` holds the
+    lib modules the repo tracks and `oc_lib` the ones OliverCode has."""
+    first = text.split("\n", 1)[0]
+    if Path(rel).suffix not in SCRIPT_SUFFIXES and not first.startswith("#!"):
+        return []
+    if Path(rel).suffix == ".py" or (first.startswith("#!") and "python" in first):
+        return python_needs(text, mine, oc_lib)
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        line = re.sub(r"(?:^|\s)#.*$", "", line)
+        if re.match(r"\s*(?:echo|printf|//)", line):
+            continue
+        hit = PRIVATE.search(line)
+        if hit:
+            out.append((n, NEEDS, hit.group(0)))
+        if SHELL_RUN.search(line):
+            out.append((n, RUNS, "olivercode"))
+    return out
+
+
+def managed_paths():
+    """The files OliverCode writes into a repo: its hooks, the test runner and the bootstrap manifest's targets."""
+    from lib import repo_gates
+    manifest = json.loads((OC_ROOT / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
+    return {*repo_gates.MANAGED_PATHS, repo_gates.RUNNER, *(f["target"] for f in manifest["templatedFiles"])}
+
+
+def staged_needs(repo):
+    """([row], [file that could not be read as code]) for each need the commit adds: more of it in the index than in HEAD (and in
+    a merge's other parent) over the files the commit changes. An extension, a kept file and a managed file add none."""
+    if (repo / "scripts" / "olivercode").exists():
+        return [], []
+    head = git(repo, "rev-parse", "-q", "--verify", "HEAD").strip()
+    bases = ["HEAD"] * bool(head) + ["MERGE_HEAD"] * bool(git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").strip())
+    kept = [(k, w.strip('"')) for k, w in ACCEPTED.findall(git(repo, "show", f"HEAD:{ACCEPTED_FILE}" if head else f":{ACCEPTED_FILE}"))]
+    held = git(repo, "ls-files", "-z").split("\0")
+    mine = {m.group(1) for f in held if (m := re.search(r"(?:^|/)lib/([^/]+?)(?:\.py)?(?:/.*)?$", f))}
+    oc_lib = {p.stem for p in (OC_ROOT / "scripts" / "lib").iterdir()}
+    managed = managed_paths()
+    changed = [c for c in git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if c]
+
+    def found(ref, rel):
+        got = needs_olivercode(rel, git(repo, "show", f"{ref}:{rel}"), mine, oc_lib)
+        covered = lambda kind: rel in managed or (kind == RUNS and (rel == LOCAL_HOOK or any(
+            k == RUNS and (w == rel or w.endswith("/") and rel.startswith(w)) for k, w in kept))) or (kind, rel) in kept
+        return None if got is None else [g for g in got if not covered(g[1])]
+
+    now, before, unchecked = {}, collections.Counter(), []
+    for rel in changed:
+        got = found("", rel)
+        if got is None:
+            unchecked.append(rel)
+        else:
+            now[rel] = got
+    for ref in bases:
+        before |= collections.Counter(g[1:] for rel in changed for g in found(ref, rel) or [])
+    total = collections.Counter(g[1:] for got in now.values() for g in got)
+    rows = [(kind, f"{rel}:{line}", FIX[kind].format(key)) for rel, got in now.items() for line, kind, key in got
+            if total[kind, key] > before[kind, key]]
+    return rows, unchecked
+
+
 def main(argv):
     if "--help" in argv or "-h" in argv:
         print(__doc__.strip())
@@ -434,7 +556,7 @@ def main(argv):
     choice = None if skills_only else verdict(target)
     if not skills_only:
         print("sharing: " + (choice[1] if choice else 'none recorded; add "Sharing: portable" or "Sharing: personal - reason" to README.md or docs/SHARING.md'))
-    shown = 0
+    shown, unchecked = 0, []
 
     def show(batch):
         for kind, where, detail in batch:
@@ -449,7 +571,10 @@ def main(argv):
 
     rows, signals = ([], {}) if skills_only else scan(target, early)
     if staged:
-        skill_rows, opted = staged_scan(repo_root(target) or target.resolve(), sys.stdin.read().splitlines())
+        root = repo_root(target) or target.resolve()
+        skill_rows, opted = staged_scan(root, sys.stdin.read().splitlines())
+        need_rows, unchecked = staged_needs(root)
+        skill_rows += need_rows
     else:
         skill_rows, opted, found = skill_scan(target)
         if skills_only and not found:
@@ -460,6 +585,8 @@ def main(argv):
     show(skill_rows)
     for path in opted:
         print(f"opted-out: {quoted(path)}")
+    for path in unchecked:
+        print(f"not-checked: {quoted(path)} does not parse as code")
     if not skills_only:
         print("signals: " + (", ".join(f"{k} x{v}" for k, v in sorted(signals.items())) or "none"))
     kept = set() if skills_only else accepted(target)  # skill rows come filtered, and --staged reads HEAD's list

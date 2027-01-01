@@ -15,7 +15,7 @@ CONFIG_RULE = ("the code does the task, and a value that another user, company, 
                "or one small file with an example when it has none. Such an entry counts as asked for by the story. Secrets come only from the environment or a secret store, "
                "and a missing setting stops with a message that names it. Everything else stays a plain constant, with no option nobody asked to change. "
                "In a project its owner records as `Sharing: personal - reason` in its README or docs/SHARING.md, a hardcoded value is no finding, but a secret still is; "
-               "a product built in any other repo works with no OliverCode command, folder, setting or skill in its setup, run, checks, alerts or user documents, "
+               "a product built in any other repo, a personal one too, works with no OliverCode command, module, folder, setting or skill in its code, setup, run, checks, alerts or user documents, "
                "and the files OliverCode manages for the maintainer, such as commit hooks and quality files, are allowed but never needed to use the product")
 OC_ROOT = Path(__file__).resolve().parents[2]
 

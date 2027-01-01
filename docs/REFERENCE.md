@@ -34,6 +34,17 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 
 `OLIVERCODE_SKILLS_ROOT` overrides `skillsRoot`. A layout the scripts cannot resolve degrades to WARN and skips, and a WARN is no coverage. If `sync-hooks` reports every repo as skipped, `privateRepos` or `repoRoot` is wrong.
 
+## Your own changes
+
+An update never overwrites these places, so change how OliverCode works here:
+
+- Settings: `olivercode.local.json`
+- Skills: `~/.olivercode/skills`
+- Checks: `pre-commit.local` in `.githooks/` and `docs/SUITE-CHECKS.json`
+- Rules: the repo's own `docs/BUILDER-RULES.md` and `.olivercode/policy.json`
+
+Code that runs `olivercode` commands, such as a pack, marks its folder with `Accepted: runs-olivercode pack/ - reason` in `docs/AUDIT-ACCEPTED.md`, committed by itself before the code. It never imports an OliverCode module or reads its private files. A product keeps its own copy of what it needs.
+
 ## Owner steps and gaps
 
 `olivercode owner` lists the steps only you can take, and `olivercode owner done ID --answer "TEXT"` closes one. With `--allow-skip FILE` the close also approves one test skip the story adds to FILE, for that story only. The weakened-test gate passes that skip and refuses any other, and the owner types the step's number at a terminal to confirm it, so a headless session or a run with no terminal is refused. See [GATES.md](GATES.md).

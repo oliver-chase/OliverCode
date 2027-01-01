@@ -7,7 +7,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-from lib import brief, claims, cmd_dispatch  # noqa: E402
+from lib import brief, claims, cmd_dispatch, standard  # noqa: E402
 
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
          "labels": [{"name": "story"}], "comments": []}
@@ -234,6 +234,14 @@ class TestBriefRules(unittest.TestCase):
         text = brief.headless_brief(77, STORY, repo=repo)
         self.assertIn("- Reference the story as (#77) in every commit message\n- Own rule of the project\n- Run on", text)
         self.assertNotIn("gh issue", text)
+
+    def test_a_repo_with_its_own_builder_rules_file_still_gets_the_no_olivercode_rule(self):
+        repo = temp_dir(self)
+        (repo / "docs").mkdir()
+        (repo / "docs" / "BUILDER-RULES.md").write_text("## Brief\n\n- Own rule\n\n## Build\n\n- Own build rule\n", encoding="utf-8")
+        text = standard.build_stage(repo)
+        self.assertIn("- Own build rule", text)
+        self.assertIn("works with no OliverCode command, module, folder, setting or skill", text)
 
     def test_a_repo_with_a_layer_list_gets_the_layer_check_rule_and_one_without_gets_none(self):
         layer_line = "run `python3 scripts/lib/layer_check.py .` and fix what it prints"

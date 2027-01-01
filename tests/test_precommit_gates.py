@@ -435,7 +435,7 @@ class PortabilityGateCases:
         self.write("s/notes.md", "Clean.\n")
         out = self.assertBlocked("portability", HOME=home).stdout
         self.assertRegex(out, r"platform +s/notes.md:1 .*add this line to SKILL.md: `Needs macOS.`")
-        self.assertIn("BLOCKED: the skill portability check failed", out)
+        self.assertIn("BLOCKED: the portability check failed", out)
 
     def test_a_tree_scan_finds_a_finding_committed_past_the_hook(self):
         home = self.installed()
@@ -458,6 +458,15 @@ class PortabilityGateCases:
     def test_a_repo_with_no_skill_starts_no_scan(self):
         self.stage("notes/SKILL.md.txt", "Run pbcopy.\n")
         self.assertNotIn("Portability", self.assertAllowed(HOME=self.installed()).stdout)
+
+    def test_new_code_that_needs_olivercode_is_refused_in_a_repo_with_no_skill(self):
+        home = self.installed()
+        self.stage("app.py", "from lib import local_config\nx = 'olivercode'\n")
+        out = self.assertBlocked("needs", HOME=home).stdout
+        self.assertRegex(out, r"needs-olivercode +app.py:1 .*Your own changes")
+        self.assertIn("BLOCKED: the portability check failed", out)
+        self.stage("app.py", "x = 1\n")
+        self.assertNotIn("Portability", self.assertAllowed(HOME=home).stdout)
 
     def test_an_unchanged_skill_in_the_index_starts_the_scan_and_is_not_rescanned(self):
         for rel, body in {**SKILL, **FINDING}.items():
