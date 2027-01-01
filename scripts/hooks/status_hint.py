@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from lib import cmd_status, failure_log, figures, gh_budget, owner_queue, saved_state, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
+from session_check import failed_open  # noqa: E402
 import audit  # noqa: E402
 
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
@@ -47,7 +48,7 @@ HANDOFF_ASK = ('Reply with a short paste-ready note of the work, its state and t
                '"Copy this, run /clear, then paste it".')
 # a request: a verb of asking before the word in one sentence, "please" after it, or the word opening the prompt
 HANDOFF_REQUEST_MAX = 200
-HANDOFF_REQUEST = re.compile(r"\b(write|give|make|draft|create|prepare|need|want)\b[^.?!]*\bhand[- ]?off\b|\bhand[- ]?off\b[^.?!]*\bplease\b|^\s*hand[- ]?off\b", re.I)
+HANDOFF_REQUEST = re.compile(r"\b(write|give|make|draft|create|prepare|need|want)\b[^.?!]*\bhand[- ]?off\b(?![- ]?tests?\b)|\bhand[- ]?off\b[^.?!]*\bplease\b|^\s*hand[- ]?off\b", re.I)
 
 
 def owner_typed(data: dict) -> str:
@@ -229,5 +230,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 -- a broken check must never stop the owner's prompt
-        print(f"status_hint failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("status_hint", exc)
         raise SystemExit(0)

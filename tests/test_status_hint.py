@@ -148,7 +148,7 @@ class LongChat(unittest.TestCase):
 
     def test_handoff_note_answers_a_request_for_a_handoff_and_nothing_else_in_a_young_chat(self):
         self.write(0, 1)
-        for prompt, asked in (("write me a handoff", True), ("hand-off please", True),
+        for prompt, asked in (("write me a handoff", True), ("hand-off please", True), ("make sure the handoff test passes", False),
                               ("there are no remnants of the handoff, right?", False),("fix the parser", False),
                               ("This session is being continued from a previous conversation. Summary: " + "the owner asked the assistant to write a handoff. " * 5, False),
                               ("Handoff, 2026-12-24. Please check my work and judgment so far, then continue.\n- parser fixed\n- tests pass\n- docs next\n" * 2, False)):
@@ -242,6 +242,9 @@ class HandedBack(unittest.TestCase):
         done = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")], input="not json", capture_output=True, text=True)
         self.assertEqual((0, ""), (done.returncode, done.stderr), "bad input fails open")
         self.assertEqual("", done.stdout)
+        with mock.patch.object(hint.failure_log, "record") as record, contextlib.redirect_stderr(io.StringIO()):
+            hint.failed_open("status_hint", ValueError("boom"))  # a crash is kept where daily maintenance reads it
+        self.assertEqual("hook-crash", record.call_args.args[0])
 
 
 class AuditTrigger(unittest.TestCase):

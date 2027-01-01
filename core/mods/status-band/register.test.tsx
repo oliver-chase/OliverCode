@@ -76,4 +76,12 @@ describe('the strip on the mobile surface', () => {
     await $.session.start(SESSION)
     expect(await drawn($)).toContain('Status is unavailable.')
   })
+
+  test('an answer without landed_by shows status is unavailable', async ($, on) => {
+    const { landed_by: _, ...without } = WHERE
+    cli(on, without)
+    mock.clock(on)
+    await $.session.start(SESSION)
+    expect(await drawn($)).toContain('Status is unavailable.')
+  })
 })

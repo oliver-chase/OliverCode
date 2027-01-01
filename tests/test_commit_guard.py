@@ -25,7 +25,7 @@ class TestCommitGuard(RepoCase):
 
     # Every way a session has tried to skip or redirect the gates, each refused in a repo whose gates run.
     SKIPS = (
-        "git commit --no-verify -m x", "git commit -n -m x", "git commit -nm x", "git commit -anm x",
+        "git commit --no-verify -m x", "git commit -n -m x", "git commit --no-verify --message x", "git commit -nm x", "git commit -anm x",
         "git commit --no-verif -m x", "git commit --no-ver -m x", "git commit --no-v -m x",  # any prefix git accepts
         'git commit -m "a; b" --no-verify', "git commit -m 'x | y' -n",
         "git commit --no-verify -m \"$(cat <<'EOF'\nsubject; body | more && done\nEOF\n)\"",
@@ -65,7 +65,7 @@ class TestCommitGuard(RepoCase):
         "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg git commit -m x", "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg bash -c 'git commit -m x'",
     )
     ALLOWED = (
-        'git add . && git commit -m "x"',
+        'git add . && git commit -m "x"', 'git commit --message "- renamed x"', 'git commit -m "- renamed x"',
         "git commit --no-edit -m x", "git commit --no-verify=1 -m x",  # git rejects a value on --no-verify
         "git -c alias.ci=commit ci -m x", "git -c alias.a=b -c alias.b=a a",  # a loop git refuses
         "git config core.hooksPath .githooks && git commit -m x",  # the fix the refusal recommends

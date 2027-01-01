@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from model_guard import owner_text  # noqa: E402
 from lib import cmd_found, failure_log, spend_record, usage_sessions  # noqa: E402
+from session_check import failed_open  # noqa: E402
 import audit  # noqa: E402
 
 PROMISE_RE = re.compile(
@@ -285,5 +286,6 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 -- fail open, never block on the hook's own bug
-        print(json.dumps({"systemMessage": f"early-stop-guard failed open: {exc}"}))
+        failed_open("early-stop-guard", exc)
+        print(json.dumps({}))
         raise SystemExit(0)
