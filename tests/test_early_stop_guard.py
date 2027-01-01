@@ -258,6 +258,12 @@ class EarlyStopGuard(unittest.TestCase):
         for bad in ("  ", "password: hunter2xyz"):
             self.assertEqual(run("add", bad)[0], 1, bad)
         self.assertEqual(cmd_found.open_items(), [])
+        lock = cmd_found.path().with_name("found.jsonl.lock")
+        lock.mkdir()  # the sandbox's refusal: the lock file cannot be created
+        code, out = run("add", "a bug")
+        lock.rmdir()
+        self.assertEqual((code, cmd_found.open_items()), (1, []))  # refused, and nothing was written
+        self.assertIn('"Found:" line in your report is saved by the run', out)
         self.assertEqual(run("add", "a bug")[0], 0)
         for argv in (("done", "1"), ("done", "1", "--story", "5", "--reason", "x"), ("done", "1", "--story", "x"), ("done", "1", "--reason", " "), ("done", "9", "--story", "5")):
             self.assertEqual(run(*argv)[0], 1, argv)

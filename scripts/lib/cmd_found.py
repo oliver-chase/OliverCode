@@ -37,7 +37,10 @@ def command_found(argv: list[str]) -> int:
             return _refuse("CLAUDE_CODE_SESSION_ID is not set, so the finding has no session to belong to")
         if not text or holds_secret(text):
             return _refuse("a finding holds some text and never a password, card number, key or code")
-        nxt = save(text, session=session)
+        try:
+            nxt = save(text, session=session)
+        except OSError:  # a sandbox that cannot write the list: the run saves the report's Found: lines instead
+            return _refuse('the findings list cannot be written from this session, so a "Found:" line in your report is saved by the run')
         print(f"Recorded finding #{nxt}. Close it with `olivercode found done {nxt} --story N` or `--reason \"TEXT\"`.")
         return 0
     if sub == "done" and (parsed := _flags(rest, {"--story", "--reason"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
