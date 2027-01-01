@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import cli, gitfiles, hygiene, model, repo_gates, repo_state, saved_state, standard
+from lib import cli, gitfiles, model, repo_gates, repo_state, saved_state, standard
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.launcher import launcher_problem
@@ -234,7 +234,7 @@ def system_map_lack(repo: Path) -> str:
     """What docs/SYSTEM-MAP.md lacks of a diagram and a feature list in a repo with code a person runs, or "" (it adds no Gap, so no repair story)."""
     from lib import policy
 
-    if policy.repo_kind(policy.load(repo)) != "code" or not gitfiles.tracked_files(repo, "--", *(f"*{s}" for s in hygiene.CODE_SUFFIXES)):
+    if policy.repo_kind(policy.load(repo)) != "code" or not gitfiles.tracked_files(repo, "--", *(f"*{s}" for s in standard.CODE_SUFFIXES)):
         return ""
     path = repo / standard.MAP_FILE
     text = path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""

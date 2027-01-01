@@ -191,5 +191,3 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     say(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos or refused else 0
-
-

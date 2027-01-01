@@ -152,15 +152,17 @@ def repos(root: Path) -> list[Path]:
             if not p.name.startswith("_") and (p / ".git").is_dir()]
 
 
+NOSYNC = ".git.nosync"  # the git folder a repo moved out of a synced place keeps
+
+
 def fleet_repos(root: Path) -> list[Path]:
     """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an archived repo or one the owner excluded with `olivercode repos`.
     An excluded one is dropped with no GitHub call and no line printed, since the owner already answered (#3315)."""
-    from lib import hygiene  # late: run as a script, this file has no `lib` package for hygiene to import gitfiles from
     found = repos(root)
     if root.is_dir():
         have = {p.resolve() for p in found}
         found += [p for p in sorted(root.iterdir()) if p.resolve() not in have
-                  and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
+                  and not p.name.startswith("_") and (p / NOSYNC).is_dir()]
     excluded = set(excluded_repos())
     return [p for p in found if p.name not in excluded and not skipped(p.name, p)]
 

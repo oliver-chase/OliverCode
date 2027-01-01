@@ -9,6 +9,7 @@ RULES_FILE = "docs/BUILDER-RULES.md"
 # What docs/SYSTEM-MAP.md holds of a repo with code a person runs: the reader, the audit and health look for these marks
 MAP_FILE = "docs/SYSTEM-MAP.md"
 MAP_PARTS = (("a diagram", "```mermaid"), ("a feature list", "## Features"))
+CODE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".cs", ".php", ".swift")  # code files: a repo holding one is asked for a system map
 MAP_RULE = (f"{MAP_FILE} of a repo with code a person runs holds a mermaid diagram of how it connects and a `## Features` table of what each feature does and how to use it. "
             "A repo of only content or settings needs neither")
 CONFIG_RULE = ("the code does the task, and a value that another user, company, account, provider or brand would really change goes in one config the project already uses, "
