@@ -202,6 +202,30 @@ def write_files(root, files):
         (Path(root) / rel).write_bytes(body if isinstance(body, bytes) else body.encode())
 
 
+_PREPARED = {}
+
+
+def _prepared_repo(bare, branch, identity):
+    """An empty repo built once per kind in this process, so a case copies it and runs no git init and no four config writes."""
+    key = (bare, branch, identity)
+    if key not in _PREPARED:
+        _PREPARED[key] = root = Path(tempfile.mkdtemp(prefix="olivercode-prepared-")).resolve()
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+        args = ["init", "-q", *(["--bare"] if bare else []), *(["-b", branch] if branch else [])]
+        git(root, *args)
+        _settle(root, identity)
+    return _PREPARED[key]
+
+
+def _settle(repo, identity):
+    """Turn off automatic maintenance, which runs in the background after a commit or push and holds locks that a copy of the repo can meet half-gone, and set a local author when `identity`."""
+    git(repo, "config", "maintenance.auto", "false")
+    git(repo, "config", "gc.auto", "0")
+    if identity:
+        git(repo, "config", "user.email", "test@example.invalid")
+        git(repo, "config", "user.name", "Test")
+
+
 def scratch_repo(path, *, bare=False, branch=None, identity=True, files=None):
     """Make a git repo at `path` that no machine setting can change, and return the path.
 
@@ -209,19 +233,10 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True, files=None):
     written and committed at once.
     """
     path = Path(path)
-    path.mkdir(parents=True, exist_ok=True)
-    args = ["init", "-q"]
-    if bare:
-        args.append("--bare")
-    if branch:
-        args += ["-b", branch]
-    git(path, *args)
-    # Automatic maintenance runs in the background after a commit or push and holds locks that a copy of the repo can meet half-gone.
-    git(path, "config", "maintenance.auto", "false")
-    git(path, "config", "gc.auto", "0")
-    if identity and not bare:
-        git(path, "config", "user.email", "test@example.invalid")
-        git(path, "config", "user.name", "Test")
+    if (path / ("HEAD" if bare else ".git")).exists():  # a repo already here (a clone): set it up in place, a copy would overwrite its remote
+        _settle(path, identity and not bare)
+    else:
+        shutil.copytree(_prepared_repo(bare, branch, identity and not bare), path, symlinks=True, dirs_exist_ok=True)
     if files:
         write_files(path, files)
         commit_paths(path, "t")

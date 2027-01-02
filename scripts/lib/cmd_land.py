@@ -433,6 +433,22 @@ def _began(wt: Path) -> float:
     return float(entries[-1].partition("{")[2].rstrip("}")) if entries else time.time()
 
 
+def _main_once(command):
+    """Run command with each path's main checkout asked of git once: this module, land_steps and land_gate otherwise ask about a dozen times a landing.
+    A landing runs alone in its own process (drain_io starts `olivercode land`), so the swapped functions are put back before any other caller reads them."""
+    @functools.wraps(command)
+    def wrapped(*args):
+        saved = {module: module.main_checkout for module in (land_steps, repo_state)}
+        swap = lambda asks: [setattr(module, "main_checkout", ask) for module, ask in asks.items()]  # noqa: E731
+        swap({module: functools.cache(lambda path, own=False, ask=ask: ask(path, own=own)) for module, ask in saved.items()})
+        try:
+            return command(*args)
+        finally:
+            swap(saved)
+    return wrapped
+
+
+@_main_once
 def command_land(argv: list[str]) -> int:
     session = ""
     if len(argv) == 4 and argv[2] == "--session":
