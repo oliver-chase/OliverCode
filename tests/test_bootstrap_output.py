@@ -39,8 +39,11 @@ def setUpModule():
     unittest.addModuleCleanup(shutil.rmtree, tmp, ignore_errors=True)
     home = tmp / "home"
     home.mkdir()
-    repo = scratch_repo(tmp / "repo")
-    git(repo, "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
+    global _ORIGIN_REPO
+    _ORIGIN_REPO = tmp / "origin-repo"  # the repo every bootstrap here starts from, so no case runs git init and remote add
+    git(scratch_repo(_ORIGIN_REPO), "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
+    repo = tmp / "repo"
+    shutil.copytree(_ORIGIN_REPO, repo, symlinks=True)
     (repo / "docs").mkdir()
     (repo / "docs" / "GATES.md").write_text("# Gates\n")  # a docs gate, so bootstrap ships docs_check
     done = run_bootstrap(repo, git_env(HOME=str(home)))
@@ -310,8 +313,8 @@ class BootstrapVariant(unittest.TestCase):
         reply = lambda text: f"echo '{text}'" if text else "exit 1"
         gh.write_text(f'#!/bin/sh\necho "$@" >> "{tmp}/calls"\ncase "$2" in\n*/interaction-limits) {reply(limit)} ;;\n*) {reply(answer)} ;;\nesac\n')
         gh.chmod(0o755)
-        repo = scratch_repo(tmp / "repo")
-        git(repo, "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
+        repo = tmp / "repo"
+        shutil.copytree(_ORIGIN_REPO, repo, symlinks=True)
         env = git_env(HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}")
         done = run_bootstrap(repo, env, *flags)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

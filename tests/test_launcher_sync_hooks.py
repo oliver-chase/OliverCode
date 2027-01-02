@@ -5,8 +5,11 @@ git reads no machine config (tests/_support.py).
 """
 
 import json
+import atexit
 import os
 import shutil
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 from _fleet_case import ScratchHome
@@ -16,6 +19,20 @@ TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, failure_log, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
+
+
+_FIRST = {}
+
+
+def first_commit_repo(path, files, branch=None):
+    """A repo at PATH holding FILES in one commit, copied from one built once per kind, so a case runs no git add, commit or config."""
+    key = (branch, tuple(files.items()))
+    if key not in _FIRST:
+        _FIRST[key] = root = Path(tempfile.mkdtemp(prefix="olivercode-first-")).resolve()
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+        scratch_repo(root, branch=branch, files=files)
+    shutil.copytree(_FIRST[key], path, symlinks=True)
+    return Path(path)
 
 
 class FleetCase(ScratchHome):
@@ -138,10 +155,7 @@ class CommitCase(FleetCase):
         self.addCleanup(env.stop)
 
     def repo(self, name="alpha"):
-        repo = scratch_repo(self.fleet / name)
-        (repo / "README").write_text("hello\n")
-        commit_paths(repo, "First commit", "README")
-        return repo
+        return first_commit_repo(self.fleet / name, {"README": "hello\n"})
 
     def sync(self, *, commit=True, story="acme/widgets#7", private=None, repo=None):
         with mock.patch.object(cmd_fleet, "_private_repos", return_value=private or {"alpha": self.fleet / "alpha"}), \
@@ -519,14 +533,9 @@ class TestSyncHooksAdopted(FleetCase):
         cmd_fleet._repo_state._said.clear()
 
     def repo(self, name, *, adopted=True, slug=None, path=None, tag=None):
-        repo = scratch_repo(self.fleet / (path or name), branch="main")
-        (repo / "README").write_text("hello\n")
-        if tag:
-            (repo / "docs").mkdir()
-            (repo / "docs" / "PII-GATE.json").write_text(json.dumps({"privateOnly": tag}))
-        if adopted:
-            (repo / "QUALITY_BASELINE.md").write_text("baseline\n")
-        commit_paths(repo, "First commit", "-A")
+        files = {"README": "hello\n", **({"docs/PII-GATE.json": json.dumps({"privateOnly": tag})} if tag else {}),
+                 **({"QUALITY_BASELINE.md": "baseline\n"} if adopted else {})}
+        repo = first_commit_repo(self.fleet / (path or name), files, branch="main")
         git(repo, "remote", "add", "origin", f"https://github.com/{slug or 'acme/' + name}.git")
         return repo
 
