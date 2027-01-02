@@ -353,7 +353,7 @@ class TestMainCheckout(Base):
     def clone(self):
         origin, work = self.origin_and_work("a.txt", "a")
         mine = self.root / "mine"
-        git(self.root, "clone", "-q", str(origin), str(mine))
+        git(self.root, "clone", "-q", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", str(origin), str(mine))  # a clone copies no identity, and a runner has none to detect
         (work / "a.txt").write_text("b")
         git(work, "commit", "-qam", "two"); git(work, "push", "-q", "origin", "main")
         return mine
