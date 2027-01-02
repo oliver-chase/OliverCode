@@ -95,8 +95,7 @@ class TestValidateOnce(unittest.TestCase):
     def test_a_rewritten_tracked_file_is_restored_with_a_patch_and_a_builder_edit_is_kept(self):
         home = temp_dir(self)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
-        git(self.repo, "init", "-q"); (self.repo / "clean.txt").write_text("a\n"); (self.repo / "mine.txt").write_text("a\n")
-        git(self.repo, "add", "-A"); git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        scratch_repo(self.repo, files={"clean.txt": "a\n", "mine.txt": "a\n"})
         (self.repo / "mine.txt").write_text("builder\n")
         (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")  # untracked, so it is not a rewrite
         before = agent_loop._changed(self.repo)

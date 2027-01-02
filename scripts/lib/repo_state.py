@@ -116,18 +116,19 @@ def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> 
     a fast-forward is safe, else 'edited', 'diverged' or 'off main' (off BRANCH, the literal callers compare). Fetches first when asked."""
     if fetch:
         gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
-    behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)
-    if behind.returncode:
+    counts = gitfiles.run(root, "rev-list", "--left-right", "--count", f"HEAD...origin/{branch}", timeout=60)  # ahead, then behind
+    if counts.returncode:
         return 0, "unknown"
+    ahead, behind = (counts.stdout.split() + ["0", "0"])[:2]
     if gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=60).stdout.strip() != branch:
         state = "off main"
     elif gitfiles.run(root, "status", "--porcelain", "--untracked-files=no", timeout=60).stdout.strip():
         state = "edited"
-    elif gitfiles.run(root, "rev-list", "--count", f"origin/{branch}..HEAD", timeout=60).stdout.strip() != "0":
+    elif ahead != "0":
         state = "diverged"
     else:
         state = "clean"
-    return int(behind.stdout.strip() or 0), state
+    return int(behind), state
 
 
 @dataclass

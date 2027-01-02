@@ -158,10 +158,9 @@ def default_branch(cwd: str | Path) -> str:
     ran = run(Path(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD", timeout=30)
     if ran.returncode == 0 and ran.stdout.strip():
         return ran.stdout.strip().removeprefix("origin/")
-    for name in ("main", "master", "develop"):
-        if run(Path(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}", timeout=30).returncode == 0:
-            return name
-    return "main"
+    held = (run(Path(cwd), "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/main", "refs/remotes/origin/master",
+               "refs/remotes/origin/develop", timeout=30).stdout or "").split()  # one call for the three names
+    return next((name for name in ("main", "master", "develop") if name in held), "main")
 
 
 LOCAL_BRANCH = "olivercode-local"

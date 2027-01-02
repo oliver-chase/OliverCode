@@ -2,11 +2,31 @@
 
 import contextlib
 import os
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from _support import git, health_results, quiet, scratch_repo, temp_dir
 from lib import health_machine, maintain, owner_queue, placement, repo_repair
+
+
+_TEMPLATES = {}
+
+
+def _origin_and_work_template(name, text):
+    """The origin and work pair for NAME and TEXT, built once per run and copied for each case."""
+    if not (_TEMPLATES.get((name, text)) or Path("/nonexistent")).exists():  # a module's cleanup may have removed it
+        base = Path(tempfile.mkdtemp(prefix="oc-maintain-template-"))
+        unittest.addModuleCleanup(shutil.rmtree, base, True)
+        scratch_repo(base / "origin.git", bare=True, branch="main")
+        work = scratch_repo(base / "work", branch="main")
+        git(work, "remote", "add", "origin", str(base / "origin.git"))
+        (work / name).write_text(text)
+        git(work, "add", "."); git(work, "commit", "-q", "-m", "one"); git(work, "push", "-q", "origin", "main")
+        _TEMPLATES[name, text] = base
+    return _TEMPLATES[name, text]
 
 
 class EveryStepDecides(dict):
@@ -36,14 +56,9 @@ class Base(unittest.TestCase):
     def origin_and_work(self, name, text):
         """A bare origin on main and a work clone of it, in a fresh folder, with one pushed commit that writes NAME as TEXT."""
         base = temp_dir(self)
-        origin = base / "origin.git"
-        scratch_repo(origin, bare=True, branch="main")
-        work = base / "work"
-        scratch_repo(work, branch="main")
-        git(work, "remote", "add", "origin", str(origin))
-        (work / name).write_text(text)
-        git(work, "add", "."); git(work, "commit", "-q", "-m", "one"); git(work, "push", "-q", "origin", "main")
-        return origin, work
+        shutil.copytree(_origin_and_work_template(name, text), base, symlinks=True, dirs_exist_ok=True)
+        git(base / "work", "remote", "set-url", "origin", str(base / "origin.git"))
+        return base / "origin.git", base / "work"
 
     @staticmethod
     def stub_checks(keep=()):

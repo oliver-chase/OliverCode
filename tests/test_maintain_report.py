@@ -371,3 +371,7 @@ class TestMainCheckout(Base):
         self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
         self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
         self.assertEqual([], maintain.check_main_checkout(False, mine))
+        (mine / "a.txt").write_text("c"); git(mine, "commit", "-qam", "local")
+        self.assertEqual((0, "diverged"), repo_state.main_checkout_lag(mine))  # a local commit origin lacks is never fast-forwarded
+        git(mine, "remote", "set-head", "origin", "-d"); git(mine, "update-ref", "refs/remotes/origin/master", "HEAD"); git(mine, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assertEqual("master", repo_state.gitfiles.default_branch(mine))  # no origin/HEAD: the first of main, master, develop that origin holds
