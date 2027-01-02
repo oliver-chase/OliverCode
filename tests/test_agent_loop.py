@@ -508,6 +508,16 @@ class TestExitOne(unittest.TestCase):
                 self.assertEqual(resumed, sum("sandboxCheck" in p for p in run.prompts))
                 self.assertEqual(["sess"] * resumed, run.resumes[1:1 + resumed])
                 self.assertEqual(1, len(checks))
+        for name, early, writes, told in (("writes", False, True, 1), ("writes nothing", False, False, 0), ("earlier leftover only", True, False, 0)):  # a passing check resumes only for a file it wrote
+            with self.subTest(name):
+                run, paths = Scripted(reply("committed", session_id="sess"), reply("committed", session_id="sess")), ["left.txt"] if early else []
+                def check_writes(*_):
+                    paths.extend(["shot.png"] if writes else [])
+                    return ""
+                with mock.patch.object(agent_loop, "sandbox_check", side_effect=check_writes), mock.patch.object(agent_loop.gitfiles, "changed_paths", side_effect=lambda *_: list(paths)):
+                    agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, model_name="haiku", review_mode="none")
+                self.assertEqual(told, sum("shot.png" in p and "restore or remove" in p for p in run.prompts))
+                self.assertNotIn("left.txt", "".join(run.prompts[1:]))
         for config, want in (('{"sandboxCheck": "false"}', ["false"]), ("{}", []), ("not json", [])):  # the command comes from the default branch, and a repo naming none runs nothing
             with mock.patch.object(agent_loop.gitfiles, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
                 self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo)))

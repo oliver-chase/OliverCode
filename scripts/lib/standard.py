@@ -42,7 +42,7 @@ TESTS = ("Edit an existing test first. Add one only where a failure does harm (r
          "A test runner can run one group alone, compiling only what that group needs; a builder adds to a group or splits one it touches")
 
 BROWSER = ("When a scenario needs a browser: none starts in your sandbox. Add a scenario's browser test to the repo's validation and commit it, so the run runs it and returns "
-           "its failures. A repo's sandboxCheck runs after your commit and its failure comes back to this session. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round. "
+           "its failures. A repo's sandboxCheck runs after your commit and its failure and the files it writes come back to this session to commit. A file only a browser can make needs the script that makes it, committed first: that commit is not a partial story. A Chrome launch in the check passes --no-sandbox and opens only this repo's pages. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round. "
            "A Chromium launch a test or script makes passes --use-mock-keychain and --password-store=basic, so no keychain dialog waits for someone at the screen")
 PROFILE = "--user-data-dir"
 KEYCHAIN_FLAGS = "--use-mock-keychain and --password-store=basic"

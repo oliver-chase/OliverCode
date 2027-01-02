@@ -1359,10 +1359,15 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
                 return placed
             claude_session, tokens, summary, kept = [placed[k] for k in ("claude_session", "tokens", "summary", "kept")]
         for _ in range(SANDBOX_CHECK_RESUMES if claude_session and ahead != "0" else 0):  # the check the builder's sandbox cannot run, seen before validation
-            if not (found := sandbox_check(cwd, task)):
+            before = set(gitfiles.changed_paths(cwd))
+            found = sandbox_check(cwd, task)
+            wrote = sorted(set(gitfiles.changed_paths(cwd)) - before)
+            if not (found or wrote):
                 break
-            tell(f"Round {n}: the sandbox check failed. The same session fixes it before validation runs.")
-            fixed = build_attempt(run, f"The runner ran your repo's sandboxCheck, which your sandbox cannot run, and it failed. Fix what it reports and commit by explicit path, then stop.\n\n{found}",
+            tell(f"Round {n}: the sandbox check {'failed' if found else 'wrote files'}. The same session handles it before validation runs.")
+            said = f"and it failed. Fix what it reports and commit by explicit path, then stop.\n\n{found}" if found else ""
+            made_files = f"\n\nIt wrote these files: {', '.join(wrote)}. Commit by explicit path those that belong to your Files area, and restore or remove the rest." if wrote else ""
+            fixed = build_attempt(run, f"The runner ran your repo's sandboxCheck, which your sandbox cannot run{(', ' + said) if found else '.'}{made_files}",
                                   cwd, session, model_name, claude_session, why, tell, {"rounds": n, "tokens": tokens, "summary": summary}, turns, system, warn)
             if "done" in fixed:
                 return fixed
